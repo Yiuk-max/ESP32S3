@@ -1,0 +1,56 @@
+// AnimationManager.h — 动画播放核心
+// 负责：扫描 SD 上的动画目录、解析 manifest.txt、
+//       PNG 解码绘制（PNGdec + TFT_eSPI）、多动画循环播放
+#pragma once
+
+#include <Arduino.h>
+#include <PNGdec.h>
+#include "config.h"
+
+// 单帧信息
+struct AnimFrame {
+  String  name;   // 帧文件名，如 "0000.png"
+  uint16_t dur;   // 显示时间(ms)
+};
+
+// 一个动画（对应 SD 上一个文件夹）
+struct Animation {
+  String    path;        // 文件夹完整路径，如 "/gifs/walk"
+  AnimFrame frames[MAX_FRAMES];
+  uint16_t  frameCount;
+  bool      loaded;      // manifest 是否已解析
+};
+
+class AnimationManager {
+public:
+  void begin();                    // 扫描动画目录（在 SD 初始化后调用）
+  void update();                   // 播放状态机，loop 里反复调用
+
+  bool hasAnimations() const { return animCount > 0; }
+  int  animationCount() const { return animCount; }
+  const char* currentPath() const { return anims[curAnimIdx].path.c_str(); }
+
+  // PNG 解码回调（静态，供 PNGdec 逐行调用；
+  // PNGdec 1.1.x 要求返回 int，返回非 0 表示继续解码）
+  static int pngDrawCallback(PNGDRAW* pDraw);
+
+private:
+  PNG      png;                    // PNGdec 解码器
+  uint8_t* pngBuf = nullptr;       // 整帧 PNG 文件缓存(PSRAM)
+  int16_t  drawX = 0, drawY = 0;   // 当前帧在屏幕上的绘制起点
+
+  Animation anims[MAX_ANIMS];
+  int       animCount = 0;
+  int       curAnimIdx = 0;
+  int       curFrame = 0;          // 当前帧索引
+  int       loopCount = 0;         // 当前动画已播放遍数
+  uint32_t  lastFrameTime = 0;
+  bool      playing = false;
+
+  void loadManifest(Animation& anim);   // 解析 manifest.txt
+  bool drawFrame(const Animation& anim, int idx); // 解码并绘制一帧
+  void switchTo(int idx);               // 切换到某个动画
+};
+
+// 全局实例（在 AnimationManager.cpp 中定义）
+extern AnimationManager animMgr;
