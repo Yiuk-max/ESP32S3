@@ -9,7 +9,7 @@
     AnimationManager.h/.cpp   ← 动画扫描 / manifest 解析 / 播放
 
   烧录步骤：
-    1. 安装依赖库：TFT_eSPI、PNGdec（可选 Adafruit_NeoPixel）
+    1. 安装依赖库：TFT_eSPI、PNGdec、Adafruit_NeoPixel（后一个用于 GPIO38 彩虹灯）
     2. 按 README.md 配置 TFT_eSPI 的 User_Setup.h（必须加 USE_HSPI_PORT）
     3. Arduino IDE 打开本文件
     4. 开发板选择 ESP32S3 Dev Module，
@@ -22,14 +22,28 @@
 #include "SDManager.h"
 #include "AnimationManager.h"
 
-// ---------- 可选：GPIO38 板载 WS2812 状态灯 ----------
+// ---------- GPIO38 板载 WS2812 状态灯（彩虹渐变） ----------
 #if USE_STATUS_LED
 #include <Adafruit_NeoPixel.h>
 Adafruit_NeoPixel statusLed(1, STATUS_LED_PIN, NEO_GRB + NEO_KHZ800);
 
+static uint16_t rainbowHue = 0;      // 当前彩虹色相(0~65535)
+static uint32_t lastLedUpdate = 0;   // 上次更新时刻
+
 static void statusLedShow(uint8_t r, uint8_t g, uint8_t b) {
   statusLed.setPixelColor(0, statusLed.Color(r, g, b));
   statusLed.show();
+}
+
+// 彩虹渐变：每 RAINBOW_UPDATE_MS(约20ms) 推进一次色相，
+// 颜色按 红→橙→黄→绿→青→蓝→紫→红 平滑循环（像键盘 RGB 那样）
+static void rainbowLedUpdate() {
+  uint32_t now = millis();
+  if (now - lastLedUpdate < RAINBOW_UPDATE_MS) return;   // 约 20ms 一档
+  lastLedUpdate = now;
+  statusLed.setPixelColor(0, statusLed.ColorHSV(rainbowHue, 255, 255));
+  statusLed.show();
+  rainbowHue += RAINBOW_HUE_STEP;
 }
 #endif
 
@@ -52,7 +66,7 @@ void setup() {
 
 #if USE_STATUS_LED
   statusLed.begin();
-  statusLed.setBrightness(20);
+  statusLed.setBrightness(40);   // 亮度可调(0~255)，太亮/太暗改这里
 #endif
 
   // 1. LCD
@@ -72,13 +86,14 @@ void setup() {
   Serial.printf("[Main] 找到 %d 个动画, 每个播 %d 遍后切换\n",
                 animMgr.animationCount(), PLAYS_PER_GIF);
 
-#if USE_STATUS_LED
-  statusLedShow(0, 0, 255);   // 蓝灯 = 播放中
-#endif
+  // 播放开始后，loop() 里的 rainbowLedUpdate() 驱动彩虹渐变
   Serial.println("[Main] 开始播放");
 }
 
 void loop() {
   animMgr.update();           // 非阻塞：按 manifest 时间逐帧播放
+#if USE_STATUS_LED
+  rainbowLedUpdate();         // 彩虹渐变（约 20ms 一档，连续平滑变化）
+#endif
   delay(1);                   // 略微让出 CPU
 }

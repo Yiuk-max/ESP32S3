@@ -38,6 +38,7 @@ private:
   PNG      png;                    // PNGdec 解码器
   uint8_t* pngBuf = nullptr;       // 整帧 PNG 文件缓存(PSRAM)
   int16_t  drawX = 0, drawY = 0;   // 当前帧在屏幕上的绘制起点
+  int16_t  lastW = 0, lastH = 0;   // 上一帧的尺寸（判断是否需清屏）
 
   Animation anims[MAX_ANIMS];
   int       animCount = 0;

@@ -178,9 +178,18 @@ bool AnimationManager::drawFrame(const Animation& anim, int idx) {
   drawY = (LCD_HEIGHT - png.getHeight()) / 2;
   if (drawY < 0) drawY = 0;
 
-  // 先清掉该区域为背景色，再逐行解码绘制
+  int16_t pngW = png.getWidth();
+  int16_t pngH = png.getHeight();
+
+  // 关键：不要每帧清屏！否则每帧都会先黑屏再重画（频闪主因）。
+  // 每行像素都是全宽覆盖（透明像素已合成黑色），直接覆盖绘制即可；
+  // 只有帧尺寸/位置变化时（换动画、或帧大小不同）才清一次屏。
   lcd.startWrite();
-  lcd.fillRect(drawX, drawY, png.getWidth(), png.getHeight(), FRAME_BG_RGB565);
+  if (pngW != lastW || pngH != lastH) {
+    lcd.fillRect(0, 0, LCD_WIDTH, LCD_HEIGHT, FRAME_BG_RGB565);
+    lastW = pngW;
+    lastH = pngH;
+  }
   while (png.decode(NULL, 0)) {
     // 每行经 pngDrawCallback 直接推到屏幕
   }

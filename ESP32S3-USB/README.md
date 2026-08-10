@@ -36,7 +36,7 @@ SD 卡
 | --- | --- | --- |
 | **TFT_eSPI** | LCD 驱动 | ✅ |
 | **PNGdec**（作者 bitbank2） | PNG 解码（支持透明合成） | ✅ |
-| Adafruit_NeoPixel | GPIO38 状态灯（可选） | 可选 |
+| Adafruit_NeoPixel | GPIO38 状态灯/彩虹渐变 | ✅（默认开启；不需要可在 `config.h` 里把 `USE_STATUS_LED` 改成 0） |
 
 库管理器搜索安装：`TFT_eSPI`、`PNGdec`、`Adafruit_NeoPixel`。
 
@@ -100,6 +100,11 @@ AnimationPlayer/
 #define ANIM_ROOT_DIR  "/gifs"     // 动画根目录
 #define PLAYS_PER_GIF  3           // 每个 GIF 连续播放几遍再切换
 #define FRAME_BG_RGB565 0x0000     // 透明背景合成色（0x0000=黑，0xFFFF=白）
+
+// 状态灯（GPIO38 WS2812）彩虹渐变
+#define USE_STATUS_LED 1           // 1=开彩虹，0=关（关掉可不用 Adafruit_NeoPixel 库）
+#define RAINBOW_UPDATE_MS 20       // 每步更新间隔(ms)，越小越平滑
+#define RAINBOW_HUE_STEP 512       // 每步色相增量，越大转得越快（约2.6s一圈）
 ```
 
 ## 6. 调试

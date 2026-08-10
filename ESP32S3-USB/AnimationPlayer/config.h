@@ -38,8 +38,12 @@
 #define PNG_RGB565_BIG_ENDIAN_PREF 1
 
 // ===================== 状态灯(可选) =====================
-// GPIO38 板载 WS2812 RGB LED。
+// GPIO38 板载 WS2812 RGB LED，播放时跑彩虹渐变（红→橙→黄→绿→蓝→紫→红）。
 // 使用需要安装 Adafruit_NeoPixel 库；
 // 如果没装该库，请把 USE_STATUS_LED 设为 0 再编译。
-#define USE_STATUS_LED 0
+#define USE_STATUS_LED 1
 #define STATUS_LED_PIN 38
+
+// 彩虹渐变参数
+#define RAINBOW_UPDATE_MS 20     // 每步更新间隔(ms)，越小越平滑
+#define RAINBOW_HUE_STEP 512     // 每步色相增量(0~65535)，越大转得越快（约2.6s转一圈）
