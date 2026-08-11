@@ -47,6 +47,8 @@
 #define STATUS_LED_PIN 38
 #define LED_BRIGHTNESS 80      // 灯亮度上限(0~255)，想更柔和就调小
 #define LED_UPDATE_MS 30       // 灯刷新间隔(ms)，越小越跟手
+#define RAINBOW_UPDATE_MS 30   // 彩虹渐变刷新间隔(ms)
+#define RAINBOW_HUE_STEP 512   // 每步色相增量(0~65535)，越大转得越快
 
 // ===================== 开机动画 =====================
 #define BOOT_TEXT   "-Yiuk-"   // 开机动画显示的文字（白色居中）
@@ -54,16 +56,15 @@
 // ===================== 联网 & 时间屏幕 =====================
 // 时间屏幕模式需要联网+NTP 校时；连不上则不开启该模式。
 // 注意：ESP32-S3 只支持 2.4GHz，5GHz 频段的网络连不上。
-// 当前只连电脑热点 -YIUK-（注意是带横杠的全大写，手机热点才是 Yiuk）；
-// 备用网络已注释，需要时取消注释即可。
-#define WIFI_SSID_1    "-YIUK-"
+// 连接顺序：电脑热点 -YIUK- → 手机热点 Yiuk → 都连不上则无网模式（正常播放表情包）。
+#define WIFI_SSID_1    "-YIUK-"   // 电脑热点（带横杠全大写）
 #define WIFI_PASS_1    "Der778899"
 #define WIFI_TIMEOUT_1 5000        // 连接超时(ms)
 
-// 备用网络（家庭 2.4GHz Wi-Fi）：取消注释即参与连接（在 SSID_1 之后尝试）
-// #define WIFI_SSID_2    "杜"
-// #define WIFI_PASS_2    "13722902027"
-// #define WIFI_TIMEOUT_2 3000
+// 备用网络：手机热点 Yiuk（在电脑热点之后尝试）
+#define WIFI_SSID_2    "Yiuk"
+#define WIFI_PASS_2    "Der778899"
+#define WIFI_TIMEOUT_2 3000
 
 #define NTP_SERVER1    "ntp.aliyun.com"    // NTP 服务器
 #define NTP_SERVER2    "ntp.ntsc.ac.cn"

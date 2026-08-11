@@ -5,6 +5,7 @@
 #include "TelemetryServer.h"
 #include "config.h"
 #include "SDManager.h"
+#include "AppControl.h"
 
 TelemetryServer telemetry;   // 全局实例定义
 
@@ -68,26 +69,50 @@ void TelemetryServer::handle() {
 }
 
 // ---------------------------------------------------------------------------
-// 极简 JSON 解析：只提取 "cmd" 字段值（避免引入 ArduinoJson 依赖）。
-// 请求格式固定为 {"cmd":"xxx"}，够用且可靠。
+// 极简 JSON 解析（避免引入 ArduinoJson 依赖）：
+// 支持 {"cmd":"get_status"} 与 {"cmd":"set_mode","mode":"auto"} 这类扁平格式。
 // ---------------------------------------------------------------------------
+String TelemetryServer::_extractParam(const String& line, const char* key) {
+  String k = String("\"") + key + "\"";
+  int i = line.indexOf(k);
+  if (i < 0) return "";
+  int c = line.indexOf(':', i);
+  int a = line.indexOf('"', c);
+  int b = line.indexOf('"', a + 1);
+  if (c < 0 || a < 0 || b <= a) return "";
+  return line.substring(a + 1, b);
+}
+
+void TelemetryServer::_ack(const String& cmd, bool ok) {
+  String j = "{\"type\":\"ack\",\"cmd\":\"" + cmd + "\",\"ok\":";
+  j += ok ? "true" : "false";
+  j += "}";
+  _sendLine(j);
+}
+
 void TelemetryServer::_handleCommand(const String& line) {
-  String cmd;
-  int i = line.indexOf("\"cmd\"");
-  if (i >= 0) {
-    int c = line.indexOf(':', i);
-    int a = line.indexOf('"', c);
-    int b = line.indexOf('"', a + 1);
-    if (c > 0 && a > 0 && b > a) cmd = line.substring(a + 1, b);
-  }
+  String cmd = _extractParam(line, "cmd");
   cmd.trim();
 
   if (cmd == "get_status") {
     _sendStatus();
   } else if (cmd == "ping") {
     _sendLine("{\"type\":\"pong\"}");
+  } else if (cmd == "set_mode") {          // 显示模式：auto / emoji / clock
+    String mode = _extractParam(line, "mode");
+    if (mode == "auto")  { appControl.mode = APP_AUTO;  appControl.modeChanged = true; _ack("set_mode", true); }
+    else if (mode == "emoji") { appControl.mode = APP_EMOJI; appControl.modeChanged = true; _ack("set_mode", true); }
+    else if (mode == "clock") { appControl.mode = APP_CLOCK; appControl.modeChanged = true; _ack("set_mode", true); }
+    else _ack("set_mode", false);
+  } else if (cmd == "set_led") {          // 灯效：default / rainbow / white_fade / off
+    String style = _extractParam(line, "style");
+    if (style == "default")     { appControl.ledStyle = LED_DEFAULT;    appControl.ledChanged = true; _ack("set_led", true); }
+    else if (style == "rainbow") { appControl.ledStyle = LED_RAINBOW;    appControl.ledChanged = true; _ack("set_led", true); }
+    else if (style == "white_fade") { appControl.ledStyle = LED_WHITE_FADE; appControl.ledChanged = true; _ack("set_led", true); }
+    else if (style == "off")   { appControl.ledStyle = LED_OFF;        appControl.ledChanged = true; _ack("set_led", true); }
+    else _ack("set_led", false);
   } else {
-    _sendLine("{\"type\":\"error\",\"msg\":\"unknown cmd\"}");
+    _ack("unknown", false);
   }
 }
 
@@ -111,8 +136,20 @@ void TelemetryServer::_sendStatus() {
   j += String(ESP.getCpuFreqMHz());
   j += ",\"fw\":\"";
   j += FW_VERSION;
-  j += "\",\"mode\":\"clock\"";
-  j += ",\"uptime_ms\":";
+  j += "\",\"mode\":\"";
+  switch (appControl.mode) {           // 当前显示模式
+    case APP_EMOJI: j += "emoji"; break;
+    case APP_CLOCK: j += "clock"; break;
+    default:        j += "auto";  break;
+  }
+  j += "\",\"led\":\"";
+  switch (appControl.ledStyle) {       // 当前灯效
+    case LED_RAINBOW:    j += "rainbow";    break;
+    case LED_WHITE_FADE: j += "white_fade"; break;
+    case LED_OFF:        j += "off";        break;
+    default:             j += "default";    break;
+  }
+  j += "\",\"uptime_ms\":";
   j += String((unsigned long)millis());
   j += ",\"local_ip\":\"";
   j += WiFi.localIP().toString();

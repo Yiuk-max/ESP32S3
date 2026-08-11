@@ -10,6 +10,9 @@ class QLineEdit;
 class QSpinBox;
 class QPushButton;
 class QPlainTextEdit;
+class QRadioButton;
+class QButtonGroup;
+class QTabWidget;
 
 // 主面板：连接控制 + 四块状态显示（基本状态 / 内存 / 存储 / 网络）+ 通信日志
 class MainWindow : public QMainWindow {
@@ -23,6 +26,9 @@ private slots:
     void onClientDisconnected();
     void onClientError(const QString& message);
     void onStatusReceived(const StatusData& status);
+    void onCommandAcked(const QString& cmd, bool ok);
+    void onLedStyleClicked(int id);
+    void onModeClicked(int id);
     void onLog(const QString& line);
 
 private:
@@ -31,8 +37,10 @@ private:
     QWidget* buildMemoryBox();
     QWidget* buildStorageBox();
     QWidget* buildNetworkBox();
+    QWidget* buildControlPage();     // 第二个页面：灯效 / 显示模式控制
 
     void setConnState(const QString& text, const QString& color);
+    void setControlEnabled(bool en);      // 控制页控件随连接状态启用/禁用
 
     static QString formatBytes(quint64 v);
     static QString formatRate(quint64 bps);
@@ -75,4 +83,16 @@ private:
 
     QPlainTextEdit* m_log = nullptr;
     qint64          m_uptimeMs = -1;   // 用于本地“走秒”显示运行时长
+
+    // 控制页：灯效 / 显示模式
+    QRadioButton* m_ledDefault = nullptr;
+    QRadioButton* m_ledRainbow = nullptr;
+    QRadioButton* m_ledWhite = nullptr;
+    QRadioButton* m_ledOff = nullptr;
+    QButtonGroup* m_ledGroup = nullptr;
+    QRadioButton* m_modeAuto = nullptr;
+    QRadioButton* m_modeEmoji = nullptr;
+    QRadioButton* m_modeClock = nullptr;
+    QButtonGroup* m_modeGroup = nullptr;
+    QLabel*       m_ctrlStatus = nullptr;   // 指令应用结果提示
 };

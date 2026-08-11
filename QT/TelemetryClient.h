@@ -16,7 +16,8 @@ struct StatusData {
     int     cores = 0;            // 核心数
     int     freqMHz = 0;          // 主频 MHz
     QString fw;                   // 固件版本
-    QString mode;                 // 运行模式, 如 clock
+    QString mode;                 // 显示模式: auto(轮流) / emoji(表情包) / clock(时间)
+    QString ledStyle;             // 灯效: default / rainbow / white_fade / off
     quint64 uptimeMs = 0;         // 运行时长 ms
     QString localIp;              // 板子本地 IP
 
@@ -60,12 +61,15 @@ public slots:
     void disconnectFromHost();
     void requestStatus();                 // 手动请求一次状态
     void setAutoRequestInterval(int ms);  // 周期自动请求, 0 = 关闭
+    void setDisplayMode(const QString& mode);   // 设置显示模式: auto/emoji/clock
+    void setLedStyle(const QString& style);     // 设置灯效: default/rainbow/white_fade/off
 
 signals:
     void connected();
     void disconnected();
     void errorOccurred(const QString& message);
     void statusReceived(const StatusData& status);
+    void commandAcked(const QString& cmd, bool ok);  // 板子已处理上位机控制指令
     void logMessage(const QString& line);   // 调试日志（原始收发 JSON 等）
 
 private slots:

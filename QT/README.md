@@ -25,21 +25,36 @@ cmake --build .
 
 ## 使用方法
 
-1. 先给板子烧录固件（固件需包含 `TelemetryServer`，见 `ESP32S3-USB/AnimationPlayer/TelemetryServer.h/.cpp`），
+1. 先给板子烧录固件（固件需包含 `TelemetryServer` 与 `AppControl`，见 `ESP32S3-USB/AnimationPlayer/`），
    确保板子已连上电脑热点（串口日志会打印 `[Telemetry] TCP 遥测服务已启动, 端口=9999`）。
 2. 从串口日志里看板子 IP（`[Clock] 已连接 -YIUK-, IP=192.168.137.x`）。
 3. 上位机填 **板子 IP**（Windows 热点下第一块板子一般是 `192.168.137.2`）和端口 **9999**，点 `连接`。
 4. 连接成功后面板每秒自动刷新；下方日志区可看到往返的 JSON。
+5. 切到 **控制** 页面，可点选：
+   - **背板 RGB 灯**：默认（跟随播放画面主题色）/ 彩虹渐变 / 白色渐变（呼吸）/ 关闭
+   - **显示模式**：双模式轮流（表情包 ↔ 时间屏幕）/ 表情包播放 / 时间屏幕
+   点选后立即发送到板子，下方会显示“已应用”或“应用失败”。
 
 ## 通信协议（JSON，按行分隔）
 
 上位机 → 板子（请求）：
 
 ```json
-{"cmd":"get_status"}
+{"cmd":"get_status"}                              // 获取状态
+{"cmd":"set_mode","mode":"auto"}               // 显示模式：auto(轮流)/emoji/clock
+{"cmd":"set_led","style":"rainbow"}            // 灯效：default/rainbow/white_fade/off
+{"cmd":"ping"}                                    // 连通性测试
 ```
 
-板子 → 上位机（响应，一行 JSON）：
+板子 → 上位机（控制指令确认，一行 JSON）：
+
+```json
+{"type":"ack","cmd":"set_mode","ok":true}
+```
+
+> `ok=false` 表示参数不识别（如 `mode` 写错）。
+
+板子 → 上位机（状态响应，一行 JSON）：
 
 ```json
 {
@@ -47,7 +62,7 @@ cmake --build .
   "ts": 1720000000,
   "board": {
     "chip": "ESP32-S3", "cores": 2, "freq": 240,
-    "fw": "0.9.0", "mode": "clock",
+    "fw": "0.9.0", "mode": "auto", "led": "rainbow",
     "uptime_ms": 123456, "local_ip": "192.168.137.2"
   },
   "memory": {
@@ -70,7 +85,8 @@ cmake --build .
 | --- | --- | --- |
 | board | chip / cores / freq | 芯片型号 / 核心数 / 主频 MHz |
 | board | fw | 固件版本（`config.h` 的 `FW_VERSION`） |
-| board | mode | 运行模式（当前固定 `clock`） |
+| board | mode | 显示模式：`auto`(轮流) / `emoji`(表情包) / `clock`(时间) |
+| board | led | 灯效样式：`default` / `rainbow` / `white_fade` / `off` |
 | board | uptime_ms | 开机运行时长 ms |
 | board | local_ip | 板子本地 IP |
 | memory | heap_total / heap_free / heap_min_free | 堆总量 / 当前空闲 / 历史最小空闲（字节） |
@@ -86,9 +102,9 @@ cmake --build .
 
 ```
 QT/
-├── CMakeLists.txt        ← Qt Creator 打开这个
-├── main.cpp              ← 程序入口
-├── MainWindow.h/.cpp     ← 面板 UI + 显示逻辑
-├── TelemetryClient.h/.cpp ← TCP 客户端 + JSON 解析
+├── CMakeLists.txt          ← Qt Creator 打开这个
+├── main.cpp                ← 程序入口
+├── MainWindow.h/.cpp       ← 面板 UI（监控页 + 控制页）+ 显示逻辑
+├── TelemetryClient.h/.cpp  ← TCP 客户端 + JSON 协议
 └── README.md
 ```

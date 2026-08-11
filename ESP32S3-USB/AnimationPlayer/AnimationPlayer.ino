@@ -23,6 +23,7 @@
 #include "AnimationManager.h"
 #include "ClockManager.h"
 #include "TelemetryServer.h"
+#include "AppControl.h"
 
 // ---------- GPIO38 板载 WS2812 状态灯 ----------
 // 开机：柔和白色呼吸；播放：自动提取当前动画主题色
@@ -33,6 +34,7 @@ Adafruit_NeoPixel statusLed(1, STATUS_LED_PIN, NEO_GRB + NEO_KHZ800);
 static uint32_t lastLedUpdate = 0;                    // 上次刷新时刻
 static float    ledR = 255, ledG = 255, ledB = 255;   // 当前灯色(浮点，平滑过渡用)
 static bool     ledPlayMode = false;                  // false=开机呼吸，true=播放主题色
+static uint16_t rainbowHue = 0;                       // 彩虹渐变当前色相
 
 static void ledShow(uint8_t r, uint8_t g, uint8_t b) {
   statusLed.setPixelColor(0, statusLed.Color(r, g, b));
@@ -49,6 +51,14 @@ static void ledBreath() {
   ledShow(v, v, v);                                    // 白色呼吸
 }
 
+// 彩虹渐变（HSV 色相循环，亮度固定 LED_BRIGHTNESS）
+static void ledRainbow() {
+  rainbowHue += RAINBOW_HUE_STEP;
+  uint32_t c = statusLed.ColorHSV(rainbowHue, 255, LED_BRIGHTNESS);
+  statusLed.setPixelColor(0, c);
+  statusLed.show();
+}
+
 // 播放模式：平滑趋近当前动画主题色（每帧更新，灯色跟着画面走）
 static void ledTheme() {
   uint8_t tr, tg, tb;
@@ -59,13 +69,17 @@ static void ledTheme() {
   ledShow((uint8_t)ledR, (uint8_t)ledG, (uint8_t)ledB);
 }
 
-// 统一入口：按 LED_UPDATE_MS 节流
+// 统一入口：按 LED_UPDATE_MS 节流；灯效样式由上位机 appControl.ledStyle 控制
 static void ledUpdate() {
   uint32_t now = millis();
   if (now - lastLedUpdate < LED_UPDATE_MS) return;
   lastLedUpdate = now;
-  if (ledPlayMode) ledTheme();
-  else ledBreath();
+  switch (appControl.ledStyle) {
+    case LED_OFF:        ledShow(0, 0, 0); break;
+    case LED_RAINBOW:    ledRainbow(); break;
+    case LED_WHITE_FADE: ledBreath(); break;
+    default:             if (ledPlayMode) ledTheme(); else ledBreath(); break;
+  }
 }
 #endif
 
@@ -87,19 +101,32 @@ static void fatal(const char* line1, const char* line2 = nullptr) {
   }
 }
 
+// ---------- 开机 loading 屏：品牌文字 + Loading… + 动态英文状态行 ----------
+static void bootScreen() {
+  lcd.fillScreen(FRAME_BG_RGB565);
+  lcd.drawTextCentered(BOOT_TEXT, lcd.height() / 3, 2, TFT_WHITE);   // 品牌文字
+  lcd.drawTextCentered("Loading...", lcd.height() / 2, 1, TFT_DARKGREY);
+}
+
+// 更新 loading 状态行（drawTextCentered 会自动擦除旧文字，不闪屏）
+static void bootStatus(const char* s) {
+  lcd.drawTextCentered(s, lcd.height() * 2 / 3, 1, TFT_WHITE);
+  Serial.println(s);
+}
+
 void setup() {
   Serial.begin(115200);
   delay(300);
   Serial.println("\n===== AnimationPlayer 启动 =====");
 
-  // 1. LCD + 开机动画（品牌文字）
+  // 1. LCD + 开机 loading 屏（品牌文字 + Loading…）
   lcd.begin();
-  lcd.drawMessage(BOOT_TEXT);
+  bootScreen();
 
 #if USE_STATUS_LED
   statusLed.begin();
   statusLed.setBrightness(LED_BRIGHTNESS);
-  // 开机：柔和白色呼吸（约 0.5s，配合开机动画）
+  // 开机：柔和白色呼吸（约 0.5s）
   for (int i = 0; i < 15; i++) {
     ledBreath();
     delay(33);
@@ -107,12 +134,14 @@ void setup() {
 #endif
 
   // 2. SD 卡（自定义 SPI：FSPI，见板子手册）
+  bootStatus("Initializing SD...");
   if (!sd.begin()) {
     fatal("SD ERROR", "check 14/15/16/21");
   }
   Serial.println("[Main] SD 卡初始化成功");
 
-  // 3. 扫描动画资源（期间 LED 保持呼吸）
+  // 3. 扫描动画资源
+  bootStatus("Scanning animations...");
   animMgr.begin();
   if (!animMgr.hasAnimations()) {
     fatal("NO ANIMATION", ANIM_ROOT_DIR);
@@ -120,24 +149,56 @@ void setup() {
   Serial.printf("[Main] 找到 %d 个动画, 每个播 %d 遍后切换\n",
                 animMgr.animationCount(), PLAYS_PER_GIF);
 
-  // 4. 联网 + 校时（决定是否启用时间屏幕模式）
-  clockEnabled = clockMgr.begin();    // 尝试连接 config.h 里配置的网络
+  // 4. 联网（电脑热点 -YIUK- → 手机热点 Yiuk → 无网模式）
+  bootStatus("Connecting WiFi...");
+  clockEnabled = clockMgr.begin();
   if (!clockEnabled) {
-    Serial.println("[Main] 未连接网络，时间屏幕暂不启用");
+    Serial.println("[Main] 未连接网络，进入无网模式（正常播放表情包）");
+    bootStatus("No WiFi - offline mode");
+  } else {
+    bootStatus("WiFi ok - NTP synced");
   }
 
   // 5. 遥测服务：Qt 上位机通过 TCP + JSON 获取状态（需已联网）
   if (clockEnabled) {
     telemetry.begin(TELEMETRY_PORT);
-  } else {
-    Serial.println("[Main] 未连接网络，遥测服务未启动");
   }
 
+  // 6. 进入系统
+  delay(300);
+  bootStatus("Done! Entering system...");
+  delay(300);
+  lcd.fillScreen(FRAME_BG_RGB565);   // 清掉开机 loading 屏
+
 #if USE_STATUS_LED
-  ledPlayMode = false;  // 时间开发阶段：LED 保持开机白色呼吸（GIF 恢复时再改回 true）
+  ledPlayMode = true;   // 默认双模式轮流，从表情包开始 → 灯效走播放主题色
 #endif
   modeStartMs = millis();
   Serial.println("[Main] 开始播放");
+}
+
+// ---------- 显示模式切换（幂等：已在目标状态则直接返回）----------
+static void switchToEmoji() {
+  if (appMode == 0) return;
+  appMode = 0;
+  modeStartMs = millis();
+  lastClockDraw = 0;
+  lcd.fillScreen(FRAME_BG_RGB565);
+#if USE_STATUS_LED
+  ledPlayMode = true;              // 灯效走“播放主题色”
+#endif
+  Serial.println("[Main] 切换到表情包");
+}
+
+static void switchToClock() {
+  if (appMode == 1) return;
+  appMode = 1;
+  modeStartMs = millis();
+  lcd.fillScreen(FRAME_BG_RGB565);
+#if USE_STATUS_LED
+  ledPlayMode = false;             // 灯效走“非播放”（呼吸/按灯效样式）
+#endif
+  Serial.println("[Main] 切换到时间屏幕");
 }
 
 void loop() {
@@ -148,48 +209,61 @@ void loop() {
 
   telemetry.handle();                 // 处理上位机 TCP 遥测请求（非阻塞）
 
-  // ============ 时间功能开发阶段：只播放时间屏幕 ============
-  // GIF 播放入口（animMgr.update()）与模式轮换暂时注释；
-  // 时间功能做好后，把下方“原 GIF 播放入口”注释块解开即可恢复表情包。
-  if (clockEnabled) {
-    if (now - lastClockDraw >= 500) {
-      lastClockDraw = now;
-      clockMgr.draw();                     // 每 0.5s 刷新一次时间
+  // 上位机改了显示模式：先消费标志，再按新模式运行
+  if (appControl.modeChanged) {
+    appControl.modeChanged = false;
+    if (appControl.mode == APP_AUTO) {
+      switchToEmoji();               // 回到双模式轮流：从表情包重新开始
     }
-  } else {
-    // 未联网：GIF 入口已注释，保持黑屏
-    static bool blankDone = false;
-    if (!blankDone) {
-      blankDone = true;
-      lcd.fillScreen(TFT_BLACK);
-    }
+    Serial.println("[Main] 上位机设置显示模式");
   }
 
-  // ---------- 原 GIF 播放 + 模式轮换入口（暂时注释） ----------
-  // if (clockEnabled) {
-  //   if (appMode == 0) {
-  //     animMgr.update();
-  //     if (now - modeStartMs >= EMOJI_PLAY_MS) {
-  //       appMode = 1; modeStartMs = now; lastClockDraw = now;
-  //       clockMgr.draw();
-  //       Serial.println("[Main] 切换到时间屏幕");
-  //     }
-  //   } else {
-  //     if (now - modeStartMs >= CLOCK_PLAY_MS) {
-  //       appMode = 0; modeStartMs = now;
-  //       lcd.fillScreen(FRAME_BG_RGB565);
-  //       animMgr.update();
-  //       Serial.println("[Main] 切换到表情包");
-  //     } else if (now - lastClockDraw >= 500) {
-  //       lastClockDraw = now; clockMgr.draw();
-  //     }
-  //   }
-  // } else {
-  //   animMgr.update();
-  // }
+  // 按显示模式运行
+  switch (appControl.mode) {
+    case APP_EMOJI:                  // 只播放表情包
+      switchToEmoji();
+      animMgr.update();
+      break;
+
+    case APP_CLOCK:                  // 只显示时间屏幕
+      switchToClock();
+      if (clockEnabled) {
+        if (now - lastClockDraw >= 500) {
+          lastClockDraw = now;
+          clockMgr.draw();
+        }
+      } else {
+        static bool noNetShown = false;   // 无网：提示一次
+        if (!noNetShown) {
+          noNetShown = true;
+          lcd.drawMessage("NO WIFI", "CLOCK DISABLED");
+        }
+      }
+      break;
+
+    case APP_AUTO:
+    default:                         // 表情包 ↔ 时间屏幕 轮流
+      if (!clockEnabled) {           // 没网：一直播表情包
+        switchToEmoji();
+        animMgr.update();
+        break;
+      }
+      if (appMode == 0) {
+        animMgr.update();
+        if (now - modeStartMs >= EMOJI_PLAY_MS) switchToClock();
+      } else {
+        if (now - modeStartMs >= CLOCK_PLAY_MS) {
+          switchToEmoji();
+        } else if (now - lastClockDraw >= 500) {
+          lastClockDraw = now;
+          clockMgr.draw();
+        }
+      }
+      break;
+  }
 
 #if USE_STATUS_LED
-  ledUpdate();                // 开机呼吸 / 播放主题色
+  ledUpdate();                // 按上位机灯效样式刷新
 #endif
   delay(1);                   // 略微让出 CPU
 }

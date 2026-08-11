@@ -3,6 +3,7 @@
 #include <QTcpSocket>
 #include <QTimer>
 #include <QHostAddress>
+#include <QNetworkProxy>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
@@ -12,6 +13,9 @@ TelemetryClient::TelemetryClient(QObject* parent)
     : QObject(parent)
 {
     m_socket = new QTcpSocket(this);
+    // 关键：禁用系统代理，否则 Windows 上开着代理/VPN 时
+    // 直连局域网 TCP 会报 “The proxy type is invalid for this operation”
+    m_socket->setProxy(QNetworkProxy::NoProxy);
     connect(m_socket, &QTcpSocket::connected,    this, &TelemetryClient::onSocketConnected);
     connect(m_socket, &QTcpSocket::disconnected, this, &TelemetryClient::onSocketDisconnected);
     connect(m_socket, &QTcpSocket::readyRead,    this, &TelemetryClient::onSocketReadyRead);
@@ -55,6 +59,14 @@ void TelemetryClient::setAutoRequestInterval(int ms) {
     } else {
         m_autoTimer->stop();
     }
+}
+
+void TelemetryClient::setDisplayMode(const QString& mode) {
+    sendLine(QStringLiteral("{\"cmd\":\"set_mode\",\"mode\":\"%1\"}").arg(mode));
+}
+
+void TelemetryClient::setLedStyle(const QString& style) {
+    sendLine(QStringLiteral("{\"cmd\":\"set_led\",\"style\":\"%1\"}").arg(style));
 }
 
 // ---------------------------------------------------------------
@@ -113,6 +125,17 @@ void TelemetryClient::handleIncoming(const QByteArray& data) {
         emit logMessage(QStringLiteral("[协议] pong"));
         return;
     }
+    if (type == QStringLiteral("ack")) {
+        const QString cmd = root.value(QStringLiteral("cmd")).toString();
+        const bool ok = root.value(QStringLiteral("ok")).toBool();
+        emit logMessage(QStringLiteral("[协议] ack: %1 ok=%2").arg(cmd).arg(ok ? QStringLiteral("true") : QStringLiteral("false")));
+        emit commandAcked(cmd, ok);
+        return;
+    }
+    if (type == QStringLiteral("error")) {
+        emit logMessage(QStringLiteral("[协议] 板子报错: %1").arg(root.value(QStringLiteral("msg")).toString()));
+        return;
+    }
     if (type != QStringLiteral("status")) return;
 
     StatusData s;
@@ -125,6 +148,7 @@ void TelemetryClient::handleIncoming(const QByteArray& data) {
     s.freqMHz  = b.value(QStringLiteral("freq")).toInt();
     s.fw       = b.value(QStringLiteral("fw")).toString();
     s.mode     = b.value(QStringLiteral("mode")).toString();
+    s.ledStyle = b.value(QStringLiteral("led")).toString();
     s.uptimeMs = static_cast<quint64>(b.value(QStringLiteral("uptime_ms")).toDouble());
     s.localIp  = b.value(QStringLiteral("local_ip")).toString();
 

@@ -118,7 +118,8 @@ AnimationPlayer/
 ├── SDManager.h/.cpp         ← SD 卡封装 (FSPI)
 ├── AnimationManager.h/.cpp  ← 动画扫描/解析/播放
 ├── ClockManager.h/.cpp      ← 联网校时 / 时间屏幕 / Wi-Fi 保活
-└── TelemetryServer.h/.cpp   ← TCP+JSON 遥测（Qt 上位机）
+├── TelemetryServer.h/.cpp   ← TCP+JSON 遥测（Qt 上位机）
+└── AppControl.h/.cpp        ← 运行时可调状态（上位机改模式/灯效）
 ```
 
 ## 5. 常用设置（config.h）
@@ -212,6 +213,8 @@ AnimationPlayer/
 板子基本状态、内存（堆/PSRAM）、SD 卡存储、网络上下行速率。
 
 - 协议：上位机发 `{"cmd":"get_status"}` → 板子返回一行 `type=status` 的 JSON（按 `\n` 分隔）
+  控制：`{"cmd":"set_mode","mode":"auto|emoji|clock"}`、
+  `{"cmd":"set_led","style":"default|rainbow|white_fade|off"}` → 板子回 `type=ack` 确认
 - 板子 IP：看串口日志 `[Clock] 已连接 -YIUK-, IP=192.168.137.x`（Windows 热点下板子一般是 .2）
 - 端口：`config.h` 的 `TELEMETRY_PORT`（默认 9999）
 - 版本号：`config.h` 的 `FW_VERSION`（上位机“基本状态”显示）

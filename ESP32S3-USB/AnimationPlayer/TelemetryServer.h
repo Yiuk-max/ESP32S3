@@ -16,6 +16,8 @@ private:
   void _handleCommand(const String& line);
   void _sendStatus();
   void _sendLine(const String& s);
+  String _extractParam(const String& line, const char* key);   // 从 JSON 里取 "key":"value" 的 value
+  void _ack(const String& cmd, bool ok);                       // 回复指令处理结果
 
   uint16_t   _port = 9999;
   WiFiServer _server;
