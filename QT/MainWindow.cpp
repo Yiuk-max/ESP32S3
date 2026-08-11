@@ -4,6 +4,7 @@
 #include <QSpinBox>
 #include <QPushButton>
 #include <QPlainTextEdit>
+#include <QComboBox>
 #include <QGroupBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -18,6 +19,16 @@
 #include <QButtonGroup>
 #include <QAbstractButton>
 #include <QSignalBlocker>
+#include <QListWidget>
+#include <QFrame>
+#include <QFileDialog>
+#include <QInputDialog>
+#include <QMessageBox>
+#include <QProcess>
+#include <QPixmap>
+#include <QDir>
+#include <QFileInfo>
+#include <QCoreApplication>
 
 MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent)
@@ -66,6 +77,7 @@ MainWindow::MainWindow(QWidget* parent)
     monLay->addWidget(logBox, 1);
     tabs->addTab(monPage, QStringLiteral("监控"));
     tabs->addTab(buildControlPage(), QStringLiteral("控制"));
+    tabs->addTab(buildGifPage(), QStringLiteral("表情包管理"));
     root->addWidget(tabs);
     setCentralWidget(central);
 
@@ -85,6 +97,23 @@ MainWindow::MainWindow(QWidget* parent)
             this, [this](QAbstractButton* btn) { onLedStyleClicked(m_ledGroup->id(btn)); });
     connect(m_modeGroup, QOverload<QAbstractButton*>::of(&QButtonGroup::buttonClicked),
             this, [this](QAbstractButton* btn) { onModeClicked(m_modeGroup->id(btn)); });
+
+    // 控制页：状态/日志刷新频率（未连接时改也能保存，连接时生效）
+    connect(m_logFreqCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, [this]() {
+                if (m_client->isConnected())
+                    m_client->setAutoRequestInterval(m_logFreqCombo->currentData().toInt());
+            });
+
+    // 表情包管理页
+    connect(m_client, &TelemetryClient::animListReceived, this, &MainWindow::onAnimListReceived);
+    connect(m_client, &TelemetryClient::uploadProgress,   this, &MainWindow::onUploadProgress);
+    connect(m_client, &TelemetryClient::uploadFinished,   this, &MainWindow::onUploadFinished);
+    connect(m_client, &TelemetryClient::fileReceived,     this, &MainWindow::onFileReceived);
+    connect(m_animList, &QListWidget::currentRowChanged,  this, &MainWindow::onAnimSelected);
+    connect(m_refreshBtn, &QPushButton::clicked, this, &MainWindow::onRefreshAnims);
+    connect(m_uploadBtn,  &QPushButton::clicked, this, &MainWindow::onUploadAnim);
+    connect(m_deleteBtn,  &QPushButton::clicked, this, &MainWindow::onDeleteAnim);
 
     // 运行时长本地走秒（两次状态之间也连续走动）
     QTimer* upTimer = new QTimer(this);
@@ -243,14 +272,82 @@ QWidget* MainWindow::buildControlPage() {
     modeLay->addWidget(m_modeEmoji);
     modeLay->addWidget(m_modeClock);
 
+    // ---- 状态/日志刷新频率 ----
+    QGroupBox* freqBox = new QGroupBox("状态/日志刷新频率", page);
+    QHBoxLayout* freqLay = new QHBoxLayout(freqBox);
+    m_logFreqCombo = new QComboBox(freqBox);
+    m_logFreqCombo->addItem(QStringLiteral("关闭自动刷新"), 0);
+    m_logFreqCombo->addItem(QStringLiteral("0.5 秒"), 500);
+    m_logFreqCombo->addItem(QStringLiteral("1 秒"), 1000);
+    m_logFreqCombo->addItem(QStringLiteral("2 秒"), 2000);
+    m_logFreqCombo->addItem(QStringLiteral("3 秒（默认）"), 3000);
+    m_logFreqCombo->addItem(QStringLiteral("5 秒"), 5000);
+    m_logFreqCombo->addItem(QStringLiteral("10 秒"), 10000);
+    m_logFreqCombo->setCurrentIndex(4);   // 默认 3 秒
+    freqLay->addWidget(m_logFreqCombo);
+    freqLay->addWidget(new QLabel(QStringLiteral("上传期间会自动暂停轮询，避免干扰文件传输"), freqBox), 1);
+    freqBox->setMaximumWidth(600);
+
     // ---- 指令结果 ----
     m_ctrlStatus = new QLabel("未连接：连接后在此控制板端灯效与显示模式", page);
     m_ctrlStatus->setWordWrap(true);
 
     v->addWidget(ledBox);
     v->addWidget(modeBox);
+    v->addWidget(freqBox);
     v->addWidget(m_ctrlStatus);
     v->addStretch(1);
+    return page;
+}
+
+// ---------------------------------------------------------------
+// 第三个页面：表情包管理（列表 + 预览 + 上传 + 删除）
+// ---------------------------------------------------------------
+QWidget* MainWindow::buildGifPage() {
+    QWidget* page = new QWidget(this);
+    QHBoxLayout* h = new QHBoxLayout(page);
+
+    // ---- 左：动画列表 + 操作按钮 ----
+    QWidget* left = new QWidget(page);
+    QVBoxLayout* lv = new QVBoxLayout(left);
+    lv->addWidget(new QLabel("板端动画（/gifs）:", left));
+    m_animList = new QListWidget(left);
+    lv->addWidget(m_animList, 1);
+
+    QHBoxLayout* btns = new QHBoxLayout;
+    m_refreshBtn = new QPushButton("刷新列表", left);
+    m_uploadBtn  = new QPushButton("上传 GIF", left);
+    m_deleteBtn  = new QPushButton("删除选中", left);
+    m_refreshBtn->setEnabled(false);
+    m_uploadBtn->setEnabled(false);
+    m_deleteBtn->setEnabled(false);
+    btns->addWidget(m_refreshBtn);
+    btns->addWidget(m_uploadBtn);
+    btns->addWidget(m_deleteBtn);
+    lv->addLayout(btns);
+
+    // ---- 右：预览 + 进度 ----
+    QWidget* right = new QWidget(page);
+    QVBoxLayout* rv = new QVBoxLayout(right);
+    rv->addWidget(new QLabel("预览（第一帧）:", right));
+    m_previewLabel = new QLabel("连接板子后点选动画查看预览", right);
+    m_previewLabel->setAlignment(Qt::AlignCenter);
+    m_previewLabel->setMinimumSize(180, 180);
+    m_previewLabel->setFrameShape(QFrame::StyledPanel);
+    rv->addWidget(m_previewLabel, 1);
+
+    rv->addSpacing(6);
+    m_uploadBar = new QProgressBar(right);
+    m_uploadBar->setRange(0, 100);
+    m_uploadBar->setValue(0);
+    rv->addWidget(m_uploadBar);
+
+    m_animStatus = new QLabel("未连接", right);
+    m_animStatus->setWordWrap(true);
+    rv->addWidget(m_animStatus);
+
+    h->addWidget(left, 1);
+    h->addWidget(right, 1);
     return page;
 }
 
@@ -276,12 +373,20 @@ void MainWindow::onClientConnected() {
     m_hostEdit->setEnabled(false);
     m_portSpin->setEnabled(false);
     m_client->requestStatus();              // 立即请求一次
-    m_client->setAutoRequestInterval(1000); // 之后每秒自动刷新
+    // 之后按控制页“状态/日志刷新频率”设置自动刷新（默认 3 秒）
+    m_client->setAutoRequestInterval(m_logFreqCombo->currentData().toInt());
 
     // 控制页同步为“已连接”，并启用控制控件
     m_ctrlStatus->setText(QStringLiteral("已连接：点选下方选项即可控制板端灯效与显示模式"));
     m_ctrlStatus->setStyleSheet(QStringLiteral("color:#2ecc71;"));
     setControlEnabled(true);
+
+    // 表情包管理页：启用按钮并拉取动画列表
+    m_refreshBtn->setEnabled(true);
+    m_uploadBtn->setEnabled(true);
+    m_deleteBtn->setEnabled(true);
+    m_animStatus->setText("已连接，正在获取动画列表...");
+    m_client->requestAnimList();
 }
 
 void MainWindow::onClientDisconnected() {
@@ -295,6 +400,15 @@ void MainWindow::onClientDisconnected() {
     m_ctrlStatus->setText(QStringLiteral("未连接：连接后在此控制板端灯效与显示模式"));
     m_ctrlStatus->setStyleSheet(QString());
     setControlEnabled(false);
+
+    // 表情包管理页恢复默认
+    m_refreshBtn->setEnabled(false);
+    m_uploadBtn->setEnabled(false);
+    m_deleteBtn->setEnabled(false);
+    m_animList->clear();
+    m_previewLabel->setText("未连接");
+    m_uploadBar->setValue(0);
+    m_animStatus->setText("未连接");
 
     // 清空面板
     m_chipLabel->setText("--");
@@ -415,6 +529,27 @@ void MainWindow::onModeClicked(int id) {
 
 // 板子确认了控制指令
 void MainWindow::onCommandAcked(const QString& cmd, bool ok) {
+    // 删除动画：成功则刷新列表
+    if (cmd == "del_anim") {
+        if (ok) {
+            m_animStatus->setText("删除成功");
+            m_client->requestAnimList();
+        } else {
+            m_animStatus->setText("删除失败：名称不存在或非法");
+        }
+        return;
+    }
+    // 预览取帧失败：再试一次根目录直放的帧（旧工具可能没建 frames/ 子目录）
+    if (cmd == "get_file" && !ok) {
+        if (!m_previewAnim.isEmpty() && !m_previewFallback) {
+            m_previewFallback = true;
+            m_client->fetchFile(QStringLiteral("/gifs/%1/0000.png").arg(m_previewAnim));
+        } else {
+            m_previewLabel->setText("无预览（找不到帧文件）");
+        }
+        return;
+    }
+
     const QString name = cmd == "set_mode" ? "显示模式"
                        : cmd == "set_led"  ? "灯效" : cmd;
     if (ok) {
@@ -426,9 +561,149 @@ void MainWindow::onCommandAcked(const QString& cmd, bool ok) {
     }
 }
 
+// ---------------------------------------------------------------
+// 表情包管理页槽
+// ---------------------------------------------------------------
+void MainWindow::onAnimListReceived(const QStringList& anims) {
+    m_animList->clear();
+    m_animList->addItems(anims);
+    m_animStatus->setText(QStringLiteral("共 %1 个动画").arg(anims.size()));
+    if (!m_pendingSelect.isEmpty()) {
+        const int row = anims.indexOf(m_pendingSelect);
+        if (row >= 0) {
+            m_animList->setCurrentRow(row);
+            onAnimSelected(row);
+        }
+        m_pendingSelect.clear();
+    }
+}
+
+void MainWindow::onAnimSelected(int row) {
+    QListWidgetItem* it = m_animList->item(row);
+    if (!it) return;
+    m_previewAnim = it->text();
+    m_previewFallback = false;
+    m_previewLabel->setText("加载预览...");
+    m_client->fetchFile(QStringLiteral("/gifs/%1/frames/0000.png").arg(m_previewAnim));
+}
+
+void MainWindow::onRefreshAnims() {
+    m_client->requestAnimList();
+}
+
+void MainWindow::onDeleteAnim() {
+    QListWidgetItem* it = m_animList->currentItem();
+    if (!it) {
+        m_animStatus->setText("请先在列表中选择要删除的动画");
+        return;
+    }
+    const QString name = it->text();
+    const auto ret = QMessageBox::question(this, "删除动画",
+                                           QStringLiteral("确定删除 /gifs/%1 吗？").arg(name));
+    if (ret != QMessageBox::Yes) return;
+    m_client->deleteAnimation(name);
+    m_animStatus->setText(QStringLiteral("正在删除 %1 ...").arg(name));
+}
+
+void MainWindow::onUploadAnim() {
+    if (!m_client->isConnected()) {
+        m_animStatus->setText("未连接：先连接板子再上传");
+        return;
+    }
+    const QString gif = QFileDialog::getOpenFileName(this, "选择原始 GIF", QString(),
+                                                     "GIF 动画 (*.gif);;所有文件 (*.*)");
+    if (gif.isEmpty()) return;
+
+    // 默认名字 = GIF 文件名，只保留安全字符，避免 SD 路径出问题
+    QString safe;
+    for (const QChar& c : QFileInfo(gif).completeBaseName()) {
+        if (c.isLetterOrNumber() || c == '_' || c == '-') safe += c;
+    }
+    if (safe.isEmpty()) safe = QStringLiteral("anim");
+    const QString rawName = QInputDialog::getText(this, "动画名称",
+                                                  "板端文件夹名（/gifs/<名称>）：",
+                                                  QLineEdit::Normal, safe);
+    if (rawName.isEmpty()) return;
+    // 用户可能输入了空格/引号等，统一过滤成安全字符，避免 SD 路径和 JSON 出问题
+    QString name;
+    for (const QChar& c : rawName) {
+        if (c.isLetterOrNumber() || c == '_' || c == '-') name += c;
+    }
+    if (name.isEmpty()) name = QStringLiteral("anim");
+
+    const QString outDir = toolsDir() + "/output/" + name;
+    QDir(outDir).removeRecursively();          // 清掉旧输出，避免混入旧帧
+
+    m_uploadNamePending = name;
+    m_pendingSelect = name;
+    m_animStatus->setText("正在调用 run.bat 处理 GIF...（需已安装 Python + Pillow + numpy）");
+
+    if (m_proc) {
+        if (m_proc->state() != QProcess::NotRunning) m_proc->kill();
+        delete m_proc;
+    }
+    m_proc = new QProcess(this);
+    m_proc->setProcessChannelMode(QProcess::SeparateChannels);
+    connect(m_proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+            this, &MainWindow::onProcessFinished);
+    m_proc->start(toolsDir() + "/run.bat", QStringList() << gif << outDir);
+}
+
+void MainWindow::onProcessFinished(int exitCode, QProcess::ExitStatus status) {
+    const QByteArray out = m_proc ? m_proc->readAllStandardOutput() : QByteArray();
+    const QByteArray err = m_proc ? m_proc->readAllStandardError() : QByteArray();
+    const QString text = QString::fromLocal8Bit(out + err).trimmed();
+
+    if (exitCode == 0 && status == QProcess::NormalExit) {
+        const QString outDir = toolsDir() + "/output/" + m_uploadNamePending;
+        if (QFileInfo::exists(outDir + "/manifest.txt")) {
+            m_animStatus->setText("处理完成，正在上传到板子...");
+            m_client->uploadAnimation(m_uploadNamePending, outDir);
+        } else {
+            m_animStatus->setText(QStringLiteral("处理失败：未生成 manifest.txt\n%1")
+                                      .arg(text.right(300)));
+        }
+    } else {
+        m_animStatus->setText(QStringLiteral("处理失败（exit=%1）\n%2")
+                                  .arg(exitCode).arg(text.right(300)));
+    }
+}
+
+void MainWindow::onUploadProgress(int done, int total) {
+    m_uploadBar->setRange(0, qMax(1, total));
+    m_uploadBar->setValue(done);
+    m_animStatus->setText(QStringLiteral("上传中 %1 / %2 ...").arg(done).arg(total));
+}
+
+void MainWindow::onUploadFinished(const QString& name, bool ok, const QString& msg) {
+    m_uploadBar->setValue(0);
+    if (ok) {
+        m_animStatus->setText(QStringLiteral("✓ %1 已上传到板子").arg(name));
+        m_client->requestAnimList();        // 刷新列表（会自动选中刚上传的）
+    } else {
+        m_animStatus->setText(QStringLiteral("✗ %1 上传失败：%2").arg(name, msg));
+    }
+}
+
+void MainWindow::onFileReceived(const QString& path, const QByteArray& data) {
+    Q_UNUSED(path)
+    QPixmap pm;
+    if (!pm.loadFromData(data, "PNG")) {
+        m_previewLabel->setText("无法解析 PNG 预览");
+        return;
+    }
+    m_previewLabel->setPixmap(pm.scaled(m_previewLabel->size(),
+                                        Qt::KeepAspectRatio, Qt::SmoothTransformation));
+}
+
 void MainWindow::onLog(const QString& line) {
     m_log->appendPlainText(QStringLiteral("[%1] %2")
                                .arg(QDateTime::currentDateTime().toString("HH:mm:ss"), line));
+}
+
+QString MainWindow::toolsDir() const {
+    // run.bat / gif_prepare.py 由 CMake 在构建后复制到可执行文件旁的 tools/
+    return QCoreApplication::applicationDirPath() + "/tools";
 }
 
 // 控制页控件随连接状态启用/禁用（避免“连不上还狂点”的困惑）

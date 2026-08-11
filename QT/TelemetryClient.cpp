@@ -7,6 +7,10 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QJsonArray>
+#include <QFile>
+#include <QFileInfo>
+#include <QDir>
 #include <QDebug>
 
 TelemetryClient::TelemetryClient(QObject* parent)
@@ -28,6 +32,17 @@ TelemetryClient::TelemetryClient(QObject* parent)
 
     m_autoTimer = new QTimer(this);
     connect(m_autoTimer, &QTimer::timeout, this, &TelemetryClient::requestStatus);
+
+    // 上传单文件超时保护（防止板端卡住后上位机干等）
+    m_uploadTimer = new QTimer(this);
+    m_uploadTimer->setSingleShot(true);
+    connect(m_uploadTimer, &QTimer::timeout, this, [this]() {
+        emit logMessage(QStringLiteral("[上传] 超时"));
+        if (!m_uploadPendingCmd.isEmpty()) {
+            emit uploadFinished(m_uploadName, false, QStringLiteral("传输超时"));
+            resetUpload();
+        }
+    });
 }
 
 TelemetryClient::~TelemetryClient() = default;
@@ -54,6 +69,8 @@ void TelemetryClient::requestStatus() {
 }
 
 void TelemetryClient::setAutoRequestInterval(int ms) {
+    m_autoIntervalMs = ms;
+    if (m_uploadActive) return;              // 上传中：保持暂停，结束后自动恢复
     if (ms > 0) {
         m_autoTimer->start(ms);
     } else {
@@ -67,6 +84,100 @@ void TelemetryClient::setDisplayMode(const QString& mode) {
 
 void TelemetryClient::setLedStyle(const QString& style) {
     sendLine(QStringLiteral("{\"cmd\":\"set_led\",\"style\":\"%1\"}").arg(style));
+}
+
+// ---------------------------------------------------------------
+// 表情包管理
+// ---------------------------------------------------------------
+void TelemetryClient::requestAnimList() {
+    sendLine(QStringLiteral("{\"cmd\":\"get_anim_list\"}"));
+}
+
+void TelemetryClient::deleteAnimation(const QString& name) {
+    sendLine(QStringLiteral("{\"cmd\":\"del_anim\",\"name\":\"%1\"}").arg(name));
+}
+
+void TelemetryClient::fetchFile(const QString& path) {
+    // 切换预览目标时清掉旧的下载状态，避免串数据
+    m_fetchActive = false;
+    m_fetchRemaining = 0;
+    m_fetchBuf.clear();
+    sendLine(QStringLiteral("{\"cmd\":\"get_file\",\"path\":\"%1\"}").arg(path));
+}
+
+// 上传：把 gif_prepare.py 处理好的目录(manifest.txt + frames/*.png) 传到板端
+void TelemetryClient::uploadAnimation(const QString& name, const QString& dir) {
+    if (!m_uploadPendingCmd.isEmpty()) {
+        emit uploadFinished(name, false, QStringLiteral("已有上传任务进行中"));
+        return;
+    }
+    m_uploadLocal.clear();
+    m_uploadRemote.clear();
+    m_uploadName = name;
+
+    QFileInfo mf(dir + "/manifest.txt");
+    if (!mf.exists()) {
+        emit uploadFinished(name, false, QStringLiteral("缺少 manifest.txt"));
+        return;
+    }
+    QDir fdir(dir + "/frames");
+    const QStringList pngs = fdir.entryList(QStringList() << "*.png", QDir::Files, QDir::Name);
+    if (pngs.isEmpty()) {
+        emit uploadFinished(name, false, QStringLiteral("frames 目录为空"));
+        return;
+    }
+    // 先传帧，manifest.txt 最后传：中途失败时板端目录没有 manifest，
+    // 不会被识别成可播放动画，播放器也就不会读到半截数据卡死
+    for (const QString& p : pngs) {
+        m_uploadLocal << fdir.absoluteFilePath(p);
+        m_uploadRemote << QStringLiteral("/gifs/%1/frames/%2").arg(name, p);
+    }
+    m_uploadLocal << mf.absoluteFilePath();
+    m_uploadRemote << QStringLiteral("/gifs/%1/manifest.txt").arg(name);
+
+    m_uploadIdx = 0;
+    emit uploadProgress(0, m_uploadLocal.size());
+    // 上传期间暂停状态自动轮询：否则每轮 get_status 会写进同一个 TCP 流，
+    // 被板端当文件数据写进 SD，导致上传的文件损坏
+    m_uploadActive = true;
+    m_autoTimer->stop();
+    startNextUploadFile();
+}
+
+// 上传状态机：发起当前文件（put_file_start）或全部完成后 reload
+void TelemetryClient::startNextUploadFile() {
+    if (m_uploadIdx >= m_uploadLocal.size()) {
+        // 全部传完 → 让板子重新扫描 /gifs
+        sendLine(QStringLiteral("{\"cmd\":\"reload_anims\"}"));
+        m_uploadPendingCmd = QStringLiteral("reload_anims");
+        m_uploadTimer->start(30000);   // 板端要重新扫描 SD，放宽超时
+        return;
+    }
+
+    QFile f(m_uploadLocal[m_uploadIdx]);
+    if (!f.open(QIODevice::ReadOnly)) {
+        emit uploadFinished(m_uploadName, false,
+                            QStringLiteral("本地文件打开失败: %1").arg(m_uploadLocal[m_uploadIdx]));
+        resetUpload();
+        return;
+    }
+    m_uploadData = f.readAll();
+    f.close();
+
+    sendLine(QStringLiteral("{\"cmd\":\"put_file_start\",\"path\":\"%1\",\"size\":%2}")
+                 .arg(m_uploadRemote[m_uploadIdx])
+                 .arg(m_uploadData.size()));
+    m_uploadPendingCmd = QStringLiteral("put_file_start");
+    m_uploadTimer->start(20000);
+}
+
+void TelemetryClient::resetUpload() {
+    m_uploadTimer->stop();
+    m_uploadPendingCmd.clear();
+    m_uploadData.clear();
+    m_uploadIdx = 0;
+    m_uploadActive = false;
+    if (m_autoIntervalMs > 0) m_autoTimer->start(m_autoIntervalMs);   // 恢复自动轮询
 }
 
 // ---------------------------------------------------------------
@@ -93,14 +204,41 @@ void TelemetryClient::onSocketDisconnected() {
     emit disconnected();
 }
 
-// 按 \n 分行解析（板端每行一条 JSON）
+// 按 \n 分行解析（板端每行一条 JSON）。
+// 收到 type=file 文件头后会进入裸字节模式：先精确消费 size 字节（可能含 \n），
+// 收满后再回到分行解析，避免二进制数据被 readLine 拆坏。
 void TelemetryClient::onSocketReadyRead() {
     m_buffer.append(m_socket->readAll());
+
+    if (m_fetchActive) {              // 文件数据已在缓冲里（或还没到齐）
+        receiveFetchBytes();
+        if (m_fetchActive) return;
+    }
+
     int idx;
     while ((idx = m_buffer.indexOf('\n')) >= 0) {
         const QByteArray line = m_buffer.left(idx).trimmed();
         m_buffer.remove(0, idx + 1);
         if (!line.isEmpty()) handleIncoming(line);
+        if (m_fetchActive) {          // 处理到 file 头，切到裸数据模式
+            receiveFetchBytes();
+            if (m_fetchActive) return;
+        }
+    }
+}
+
+// 从接收缓冲里消费 m_fetchRemaining 字节裸数据；收满后发 fileReceived
+void TelemetryClient::receiveFetchBytes() {
+    while (m_fetchActive && m_fetchRemaining > 0 && !m_buffer.isEmpty()) {
+        const int n = static_cast<int>(qMin<qint64>(m_fetchRemaining, m_buffer.size()));
+        m_fetchBuf.append(m_buffer.left(n));
+        m_buffer.remove(0, n);
+        m_fetchRemaining -= n;
+    }
+    if (m_fetchActive && m_fetchRemaining == 0) {
+        m_fetchActive = false;
+        emit fileReceived(m_fetchPath, m_fetchBuf);
+        m_fetchBuf.clear();
     }
 }
 
@@ -130,6 +268,44 @@ void TelemetryClient::handleIncoming(const QByteArray& data) {
         const bool ok = root.value(QStringLiteral("ok")).toBool();
         emit logMessage(QStringLiteral("[协议] ack: %1 ok=%2").arg(cmd).arg(ok ? QStringLiteral("true") : QStringLiteral("false")));
         emit commandAcked(cmd, ok);
+
+        // 上传状态机推进：ack 顺序 = put_file_start → (发裸字节) → put_file → … → reload_anims
+        if (!m_uploadPendingCmd.isEmpty() && cmd == m_uploadPendingCmd) {
+            m_uploadTimer->stop();
+            if (!ok) {
+                emit uploadFinished(m_uploadName, false, QStringLiteral("板子拒绝: %1").arg(cmd));
+                resetUpload();
+            } else if (cmd == QStringLiteral("put_file_start")) {
+                m_socket->write(m_uploadData);          // 发当前文件的裸字节
+                m_uploadPendingCmd = QStringLiteral("put_file");
+                m_uploadTimer->start(20000);
+            } else if (cmd == QStringLiteral("put_file")) {
+                m_uploadIdx++;
+                emit uploadProgress(m_uploadIdx, m_uploadLocal.size());
+                startNextUploadFile();
+            } else if (cmd == QStringLiteral("reload_anims")) {
+                emit uploadFinished(m_uploadName, true, QStringLiteral("上传完成"));
+                resetUpload();
+            }
+        }
+        return;
+    }
+    if (type == QStringLiteral("anim_list")) {
+        QStringList anims;
+        const QJsonArray arr = root.value(QStringLiteral("anims")).toArray();
+        for (const QJsonValue& v : arr) anims << v.toString();
+        emit logMessage(QStringLiteral("[协议] 动画列表: %1 个").arg(anims.size()));
+        emit animListReceived(anims);
+        return;
+    }
+    if (type == QStringLiteral("file")) {
+        m_fetchPath    = root.value(QStringLiteral("path")).toString();
+        m_fetchRemaining = static_cast<qint64>(root.value(QStringLiteral("size")).toDouble());
+        m_fetchBuf.clear();
+        m_fetchActive = true;
+        emit logMessage(QStringLiteral("[协议] 文件头: %1 (%2 字节)")
+                            .arg(m_fetchPath).arg(m_fetchRemaining));
+        if (m_fetchRemaining > 0) receiveFetchBytes();  // 头行之后可能紧跟数据
         return;
     }
     if (type == QStringLiteral("error")) {

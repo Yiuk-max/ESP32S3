@@ -6,6 +6,7 @@
 #include "config.h"
 #include "SDManager.h"
 #include "AppControl.h"
+#include "AnimationManager.h"
 
 TelemetryServer telemetry;   // 全局实例定义
 
@@ -14,6 +15,7 @@ TelemetryServer telemetry;   // 全局实例定义
 // ---------------------------------------------------------------------------
 void TelemetryServer::begin(uint16_t port) {
   _port = port;
+  _lastIp = WiFi.localIP();
   _server.begin(port);
   Serial.printf("[Telemetry] TCP 遥测服务已启动, 端口=%u\n", port);
 }
@@ -31,8 +33,31 @@ void TelemetryServer::handle() {
     return;
   }
 
+  // 服务端健康检查：以下情况必须重建监听 socket——
+  // 1) IP 变了（电脑热点→手机热点，或热点重启重新分配 IP）；
+  // 2) 重连失败时 _connectWifi 会 WiFi.mode(WIFI_OFF)，销毁网卡连带监听 socket 一起失效，
+  //    此时即使重连回同一网络(IP 相同)，服务端也不再监听，需要重建。
+  // 否则上位机按屏幕上的新 IP 也连不上（端口无人监听）。
+  IPAddress ip = WiFi.localIP();
+  if (!_server || ip != _lastIp) {
+    _lastIp = ip;
+    _server.end();                    // 关闭旧监听 socket（幂等）
+    _server.begin(_port);             // 重新监听（通配地址=绑定所有网卡）
+    Serial.printf("[Telemetry] IP=%s, 服务端已重启 (port %u)\n",
+                  ip.toString().c_str(), _port);
+  }
+
   // 接受新客户端（同时只服务一个）
   if (!_client || !_client.connected()) {
+    if (_receiving) {                       // 传输中途断线：删掉半截 .part 文件并清理状态
+      if (_recvFile) _recvFile.close();
+      _recvFile = File();
+      if (_recvPart.length()) { SD.remove(_recvPart); Serial.println("[Telemetry] 已删除半截文件: " + _recvPart); }
+      _recvPart = "";
+      _receiving = false;
+      Serial.println("[Telemetry] 客户端断开，放弃未完成的文件接收");
+    }
+    _uploadActive = false;                    // 上传会话结束
     if (_client) _client.stop();
     _client = _server.available();
     if (_client) {
@@ -42,6 +67,61 @@ void TelemetryServer::handle() {
     }
   }
   if (!_client || !_client.connected()) return;
+
+  // 上传会话空闲保护：文件之间等待 ack 的间隙很短；若客户端异常中断且没断连
+  // （比如上位机中止上传但不关连接），超过 3s 没有新数据则结束“上传中”，恢复画面
+  if (_uploadActive && !_receiving && millis() - _uploadLastAct > 3000) {
+    _uploadActive = false;
+  }
+
+  // ---- 接收文件裸字节模式（put_file 的数据流，不解析 JSON 行）----
+  if (_receiving) {
+    if (millis() >= _recvDeadline) {        // 无数据超时：放弃并删掉半截 .part 文件
+      if (_recvFile) _recvFile.close();
+      _recvFile = File();
+      if (_recvPart.length()) { SD.remove(_recvPart); Serial.println("[Telemetry] 已删除半截文件: " + _recvPart); }
+      _recvPart = "";
+      _receiving = false;
+      _uploadActive = false;                  // 上传会话结束
+      Serial.println("[Telemetry] 文件接收超时，已放弃: " + _recvPath);
+      _ack("put_file", false);
+      return;
+    }
+    while (_client.available() && _recvRemaining > 0) {
+      uint8_t buf[1024];
+      size_t want = _recvRemaining < sizeof(buf) ? _recvRemaining : sizeof(buf);
+      int n = _client.read(buf, want);
+      if (n <= 0) break;
+      if (_recvFile) _recvFile.write(buf, n);
+      _recvRemaining -= n;
+      _recvDeadline = millis() + 30000;     // 每收到数据就顺延超时
+      _uploadLastAct = millis();            // 顺延上传会话空闲计时
+      _windowRx += n;
+    }
+    if (_recvRemaining == 0) {
+      if (_recvFile) _recvFile.close();
+      _recvFile = File();
+      _receiving = false;
+      // 原子生效：先写 .part，收全后改名成正式名——半截文件永远不会用正式名出现。
+      // FATFS 重命名到已存在文件会失败，故改名前置删旧文件（重复上传同名动画时）
+      bool renamed = false;
+      if (_recvPart.length()) {
+        SD.remove(_recvPath);
+        renamed = SD.rename(_recvPart.c_str(), _recvPath.c_str());
+      }
+      if (renamed) {
+        _recvPart = "";
+        Serial.println("[Telemetry] 文件接收完成: " + _recvPath);
+        _ack("put_file", true);
+      } else {
+        if (_recvPart.length()) SD.remove(_recvPart);
+        _recvPart = "";
+        Serial.println("[Telemetry] 改名失败，已删临时文件");
+        _ack("put_file", false);
+      }
+    }
+    return;
+  }
 
   // 读取命令：按 \n 分行，每行一个 JSON
   while (_client.available()) {
@@ -77,10 +157,18 @@ String TelemetryServer::_extractParam(const String& line, const char* key) {
   int i = line.indexOf(k);
   if (i < 0) return "";
   int c = line.indexOf(':', i);
-  int a = line.indexOf('"', c);
-  int b = line.indexOf('"', a + 1);
-  if (c < 0 || a < 0 || b <= a) return "";
-  return line.substring(a + 1, b);
+  if (c < 0) return "";
+  int a = c + 1;
+  while (a < (int)line.length() && (line[a] == ' ' || line[a] == '\t')) a++;  // 跳过空白
+  if (a >= (int)line.length()) return "";
+  if (line[a] == '"') {                       // 字符串值 "key":"value"
+    int b = line.indexOf('"', a + 1);
+    if (b <= a) return "";
+    return line.substring(a + 1, b);
+  }
+  int b = a;                                  // 数字/裸值 "key":123 → 读到 , 或 } 为止
+  while (b < (int)line.length() && line[b] != ',' && line[b] != '}' && line[b] != '\n') b++;
+  return line.substring(a, b);
 }
 
 void TelemetryServer::_ack(const String& cmd, bool ok) {
@@ -89,6 +177,8 @@ void TelemetryServer::_ack(const String& cmd, bool ok) {
   j += "}";
   _sendLine(j);
 }
+
+static void cleanStaleParts();   // 清理残留 .part 半截文件（定义在文件下方，先声明）
 
 void TelemetryServer::_handleCommand(const String& line) {
   String cmd = _extractParam(line, "cmd");
@@ -111,9 +201,190 @@ void TelemetryServer::_handleCommand(const String& line) {
     else if (style == "white_fade") { appControl.ledStyle = LED_WHITE_FADE; appControl.ledChanged = true; _ack("set_led", true); }
     else if (style == "off")   { appControl.ledStyle = LED_OFF;        appControl.ledChanged = true; _ack("set_led", true); }
     else _ack("set_led", false);
+  } else if (cmd == "get_anim_list") {   // 列出板端动画（/gifs 下含 manifest.txt 的目录）
+    _listAnims();
+  } else if (cmd == "put_file_start") {  // 开始接收一个文件（随后发 size 字节裸数据）
+    _startPutFile(_extractParam(line, "path"),
+                  (uint32_t)_extractParam(line, "size").toInt());
+  } else if (cmd == "get_file") {        // 下发一个文件给上位机（预览第一帧用）
+    _sendFile(_extractParam(line, "path"));
+  } else if (cmd == "del_anim") {        // 删除一个动画目录
+    _deleteAnim(_extractParam(line, "name"));
+  } else if (cmd == "reload_anims") {    // 重新扫描 /gifs（上传/删除后调用）
+    cleanStaleParts();                   // 先清掉残留的半截 .part 文件
+    animMgr.begin();
+    _uploadActive = false;               // 上传会话结束，屏幕提示随之清除
+    _ack("reload_anims", true);
   } else {
     _ack("unknown", false);
   }
+}
+
+// ---------------------------------------------------------------------------
+// 表情包文件管理实现
+// ---------------------------------------------------------------------------
+
+// 逐级创建父目录（SD.mkdir 只创建最后一级，需从根往下建）
+static bool ensureDirs(const String& path) {
+  int pos = 0;
+  while ((pos = path.indexOf('/', pos + 1)) >= 0) {
+    String dir = path.substring(0, pos);
+    if (dir.length() > 0 && !SD.exists(dir)) {
+      if (!SD.mkdir(dir)) return false;
+    }
+  }
+  return true;
+}
+
+// 递归清理 /gifs 下残留的 *.part 半截文件（掉电/中断上传遗留，不可能是合法文件）
+static void cleanStaleParts() {
+  String parts[32];
+  int n = 0;
+  File root = SD.open(ANIM_ROOT_DIR);
+  if (!root) return;
+  for (File e = root.openNextFile(); e; e = root.openNextFile()) {
+    String child = String(e.name());
+    if (!child.startsWith("/")) child = String(ANIM_ROOT_DIR) + "/" + child;
+    if (e.isDirectory()) {
+      // 子目录（frames/）里的 *.part
+      String subParts[16];
+      int sn = 0;
+      File sf = SD.open(child);
+      if (sf) {
+        for (File f = sf.openNextFile(); f; f = sf.openNextFile()) {
+          String fc = String(f.name());
+          if (!fc.startsWith("/")) fc = child + "/" + fc;
+          if (fc.endsWith(".part") && sn < 16) subParts[sn++] = fc;
+          f.close();
+        }
+        sf.close();
+      }
+      for (int i = 0; i < sn; i++) { SD.remove(subParts[i]); Serial.println("[Telemetry] 清理残留: " + subParts[i]); yield(); }
+    } else if (child.endsWith(".part") && n < 32) {
+      parts[n++] = child;
+    }
+    e.close();
+    yield();
+  }
+  root.close();
+  for (int i = 0; i < n; i++) { SD.remove(parts[i]); Serial.println("[Telemetry] 清理残留: " + parts[i]); yield(); }
+}
+
+// 递归删除目录（含子目录/文件）——先收集子项再删，
+// 避免迭代中删除破坏 FAT 目录迭代（会崩溃/重启）
+static void rmDirRecursive(const String& path) {
+  File root = SD.open(path);
+  if (!root) return;
+  String children[32];
+  int n = 0;
+  for (File e = root.openNextFile(); e; e = root.openNextFile()) {
+    String child = String(e.name());
+    if (!child.startsWith("/")) child = path + "/" + child;   // name() 只返回名字时补全路径
+    if (n < 32) children[n++] = child;
+    e.close();
+    yield();                             // 喂看门狗，防止大批量删除触发重启
+  }
+  root.close();
+  for (int i = 0; i < n; i++) {
+    File c = SD.open(children[i]);
+    bool isDir = c && c.isDirectory();
+    if (c) c.close();
+    if (isDir) rmDirRecursive(children[i]);
+    else SD.remove(children[i]);
+    yield();
+  }
+  SD.rmdir(path);
+}
+
+void TelemetryServer::_listAnims() {
+  String out = "{\"type\":\"anim_list\",\"anims\":[";
+  File root = SD.open(ANIM_ROOT_DIR);
+  if (root && root.isDirectory()) {
+    bool first = true;
+    for (File e = root.openNextFile(); e; e = root.openNextFile()) {
+      if (e.isDirectory()) {
+        String p = String(e.name());
+        if (!p.startsWith("/")) p = String(ANIM_ROOT_DIR) + "/" + p;  // 补全完整路径
+        if (!SD.exists(p + "/manifest.txt")) { e.close(); continue; }  // 只列真正含 manifest 的动画
+        int slash = p.lastIndexOf('/');              // 取文件夹名（不含路径）
+        String nm = p.substring(slash + 1);
+        if (!first) out += ",";
+        first = false;
+        out += "\"" + nm + "\"";
+      }
+      e.close();
+    }
+    root.close();
+  }
+  out += "]}";
+  _sendLine(out);
+}
+
+void TelemetryServer::_startPutFile(const String& path, uint32_t size) {
+  if (_receiving)                                     { Serial.println("[Telemetry] 拒绝 put_file_start: 正在接收其他文件"); _ack("put_file_start", false); return; }
+  if (!path.startsWith("/gifs/"))                    { Serial.println("[Telemetry] 拒绝 put_file_start: 路径非 /gifs/ 开头: " + path); _ack("put_file_start", false); return; }
+  if (path.indexOf("..") >= 0)                       { Serial.println("[Telemetry] 拒绝 put_file_start: 路径含 .. : " + path); _ack("put_file_start", false); return; }
+  if (size == 0 || size > 2 * 1024 * 1024)            { Serial.printf("[Telemetry] 拒绝 put_file_start: 大小非法 %u\n", size); _ack("put_file_start", false); return; }
+  if (!ensureDirs(path))                              { Serial.println("[Telemetry] 拒绝 put_file_start: 建目录失败: " + path); _ack("put_file_start", false); return; }
+
+  String part = path + ".part";
+  SD.remove(part);                       // 清掉上次残留的半截文件
+  _recvFile = SD.open(part, FILE_WRITE);
+  if (!_recvFile) {
+    Serial.println("[Telemetry] 打开写入失败: " + part);
+    _ack("put_file_start", false);
+    return;
+  }
+  _recvPath = path;
+  _recvPart = part;
+  _recvRemaining = size;
+  _recvDeadline = millis() + 30000;
+  _receiving = true;
+  _uploadActive = true;                   // 上传会话开始：提示持续显示到 reload 完成
+  _uploadLastAct = millis();
+  _ack("put_file_start", true);
+}
+
+void TelemetryServer::_sendFile(const String& path) {
+  if (!path.startsWith("/gifs/") || path.indexOf("..") >= 0) { _ack("get_file", false); return; }
+
+  File f = SD.open(path, FILE_READ);
+  if (!f) {
+    _ack("get_file", false);
+    return;
+  }
+  size_t sz = f.size();
+  if (sz == 0 || sz > 2 * 1024 * 1024) {
+    f.close();
+    _ack("get_file", false);
+    return;
+  }
+
+  String h = "{\"type\":\"file\",\"path\":\"" + path + "\",\"size\":" + String((uint32_t)sz) + "}";
+  _sendLine(h);                       // 先发文件头（含大小），上位机按 size 收裸字节
+  uint8_t buf[512];
+  while (f.available()) {
+    int n = f.read(buf, sizeof buf);
+    if (n <= 0) break;
+    _client.write(buf, n);
+    _windowTx += n;
+  }
+  f.close();
+}
+
+void TelemetryServer::_deleteAnim(const String& name) {
+  if (name.length() == 0 || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0 || name.indexOf("..") >= 0) {
+    _ack("del_anim", false);
+    return;
+  }
+  String path = String(ANIM_ROOT_DIR) + "/" + name;
+  if (!SD.exists(path)) {
+    _ack("del_anim", false);
+    return;
+  }
+  rmDirRecursive(path);
+  animMgr.begin();                    // 删除后重新扫描
+  _ack("del_anim", true);
 }
 
 // ---------------------------------------------------------------------------

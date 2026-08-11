@@ -2,6 +2,8 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
+#include <QByteArray>
 #include <QAbstractSocket>
 
 class QTcpSocket;
@@ -64,12 +66,22 @@ public slots:
     void setDisplayMode(const QString& mode);   // 设置显示模式: auto/emoji/clock
     void setLedStyle(const QString& style);     // 设置灯效: default/rainbow/white_fade/off
 
+    // ---- 表情包管理 ----
+    void requestAnimList();                        // 列出板端动画
+    void uploadAnimation(const QString& name, const QString& dir); // 上传处理好的目录(manifest+frames)
+    void deleteAnimation(const QString& name);     // 删除板端动画
+    void fetchFile(const QString& path);           // 下载板端文件(预览第一帧用)
+
 signals:
     void connected();
     void disconnected();
     void errorOccurred(const QString& message);
     void statusReceived(const StatusData& status);
     void commandAcked(const QString& cmd, bool ok);  // 板子已处理上位机控制指令
+    void animListReceived(const QStringList& anims); // 板端动画列表
+    void uploadProgress(int done, int total);        // 上传进度
+    void uploadFinished(const QString& name, bool ok, const QString& msg);
+    void fileReceived(const QString& path, const QByteArray& data); // 下载到文件内容
     void logMessage(const QString& line);   // 调试日志（原始收发 JSON 等）
 
 private slots:
@@ -81,8 +93,28 @@ private slots:
 private:
     void sendLine(const QString& line);
     void handleIncoming(const QByteArray& data);
+    void startNextUploadFile();       // 上传状态机：发起下一个文件
+    void resetUpload();               // 上传结束/失败：清状态
+    void receiveFetchBytes();         // 文件下载：读满 size 字节裸数据
 
     QTcpSocket* m_socket = nullptr;
     QTimer*     m_autoTimer = nullptr;
+    int         m_autoIntervalMs = 3000;  // 状态自动轮询间隔（0=关闭）
+    bool        m_uploadActive = false;   // 上传中：暂停自动轮询，防止 get_status 混入文件流
     QByteArray  m_buffer;                 // 粘包/拆包缓冲
+
+    // ---- 表情包上传状态机 ----
+    QStringList m_uploadLocal;        // 本地待上传文件
+    QStringList m_uploadRemote;       // 对应板端 /gifs 路径
+    QString     m_uploadName;
+    int         m_uploadIdx = 0;
+    QByteArray  m_uploadData;         // 当前文件内容
+    QString     m_uploadPendingCmd;   // 正在等待的 ack 命令
+    QTimer*     m_uploadTimer = nullptr;  // 单文件传输超时保护
+
+    // ---- 文件下载（预览）----
+    bool        m_fetchActive = false;
+    QString     m_fetchPath;
+    qint64      m_fetchRemaining = 0;
+    QByteArray  m_fetchBuf;
 };

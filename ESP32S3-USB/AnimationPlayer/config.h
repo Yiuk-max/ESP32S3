@@ -27,6 +27,7 @@
 #define MAX_FRAMES      256         // 单个动画最多帧数
 #define PNG_FILE_BUF    (512 * 1024) // PNG 文件读取缓存(PSRAM)，可放下一整帧
 #define PNG_LINE_MAX    320         // 单行像素缓冲（最大帧宽）
+#define PNG_DECODE_MAX_MS 1000      // 单帧 PNG 解码超时(ms)：坏帧时跳过该帧，防卡死/看门狗复位
 
 // 帧透明背景合成色（本工具输出的 PNG 是透明背景）
 #define FRAME_BG_RGB24   0x000000   // 24bit，给 PNGdec 透明像素合成用（黑）
@@ -63,7 +64,7 @@
 
 // 备用网络：手机热点 Yiuk（在电脑热点之后尝试）
 #define WIFI_SSID_2    "Yiuk"
-#define WIFI_PASS_2    "Der778899"
+#define WIFI_PASS_2    "12345678"
 #define WIFI_TIMEOUT_2 3000
 
 #define NTP_SERVER1    "ntp.aliyun.com"    // NTP 服务器

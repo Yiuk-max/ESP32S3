@@ -195,10 +195,31 @@ static void switchToClock() {
   appMode = 1;
   modeStartMs = millis();
   lcd.fillScreen(FRAME_BG_RGB565);
+  clockMgr.requestFullRedraw();   // 清掉增量重绘缓存：日期/星期/水印整屏重画
 #if USE_STATUS_LED
   ledPlayMode = false;             // 灯效走“非播放”（呼吸/按灯效样式）
 #endif
   Serial.println("[Main] 切换到时间屏幕");
+}
+
+// 表情包播放时底部叠一行 IP（联网但还没连上位机时显示，连上后自动消失——
+// 和时钟屏同一行为）。动画每帧整屏重画会盖掉它，所以只在刚画完一帧后叠一次。
+static void drawEmojiIpOverlay() {
+  if (WiFi.status() != WL_CONNECTED) return;
+  if (telemetry.hasClient()) return;
+  lcd.drawTextCentered(WiFi.localIP().toString().c_str(), lcd.height() - 8, 1, TFT_DARKGREY);
+}
+
+// 动画推进：上传文件时暂停（此时板端要全力收发 + 写 SD，
+// 同时避免动画读帧与上传写卡争用 SD；暂停期间画面定格在上一帧）
+static void updateEmoji() {
+  if (telemetry.isUploading()) return;
+  animMgr.update();
+  // 每画完一帧，把底部 IP 叠回去（否则下一帧整屏覆盖会盖掉它）
+  if (animMgr.frameDrawn) {
+    animMgr.frameDrawn = false;
+    drawEmojiIpOverlay();
+  }
 }
 
 void loop() {
@@ -208,6 +229,24 @@ void loop() {
   clockMgr.poll();
 
   telemetry.handle();                 // 处理上位机 TCP 遥测请求（非阻塞）
+
+  // 上传文件期间：屏幕清屏显示静止提示“Receiving file...”，并跳过动画/时钟
+  // 绘制（否则时钟每 500ms 重绘会盖掉提示），CPU 全部让给收发 + 写 SD。
+  // 只在开始/结束状态翻转时刷屏一次，避免每轮循环都刷屏拖慢收发
+  static bool uploadShown = false;
+  if (telemetry.isUploading()) {
+    if (!uploadShown) {
+      uploadShown = true;
+      lcd.fillScreen(FRAME_BG_RGB565);
+      lcd.drawTextCentered("Receiving file...", lcd.height() / 2, 2, TFT_WHITE);
+    }
+    delay(1);
+    return;
+  }
+  if (uploadShown) {
+    uploadShown = false;
+    lcd.fillScreen(FRAME_BG_RGB565);   // 清掉提示，动画随即恢复
+  }
 
   // 上位机改了显示模式：先消费标志，再按新模式运行
   if (appControl.modeChanged) {
@@ -222,7 +261,7 @@ void loop() {
   switch (appControl.mode) {
     case APP_EMOJI:                  // 只播放表情包
       switchToEmoji();
-      animMgr.update();
+      updateEmoji();
       break;
 
     case APP_CLOCK:                  // 只显示时间屏幕
@@ -245,11 +284,11 @@ void loop() {
     default:                         // 表情包 ↔ 时间屏幕 轮流
       if (!clockEnabled) {           // 没网：一直播表情包
         switchToEmoji();
-        animMgr.update();
+        updateEmoji();
         break;
       }
       if (appMode == 0) {
-        animMgr.update();
+        updateEmoji();
         if (now - modeStartMs >= EMOJI_PLAY_MS) switchToClock();
       } else {
         if (now - modeStartMs >= CLOCK_PLAY_MS) {

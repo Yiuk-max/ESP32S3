@@ -6,6 +6,7 @@
 #include "ClockManager.h"
 #include "config.h"
 #include "LCDManager.h"
+#include "TelemetryServer.h"
 
 ClockManager clockMgr;   // 全局实例定义
 
@@ -112,7 +113,7 @@ bool ClockManager::_connectWifi(bool quick) {
     const char* target = creds[i].ssid;
     const char* pass   = creds[i].pass;
 
-    int vi = _findVisible(target);
+        int vi = _findVisible(target);
     if (vi >= 0) {
       // 用扫描到的真实SSID（含空格等）+ 信道 + BSSID 直接关联，绕开全信道探测
       target = _visible[vi].ssid.c_str();
@@ -120,8 +121,10 @@ bool ClockManager::_connectWifi(bool quick) {
                     target, _visible[vi].channel);
       WiFi.begin(target, pass, _visible[vi].channel, _visible[vi].bssid);
     } else {
-      Serial.printf("[Clock] 尝试连接 [%s] ...\n", target);
-      WiFi.begin(target, pass);
+      // 扫描里没有这个网络（热点没开/不在范围）：直接跳过，省掉全信道探测的无谓等待。
+      // 因此 -YIUK- 没开时会立刻接着连手机热点 Yiuk，而不是干等超时
+      Serial.printf("[Clock] 扫描不到 [%s]，跳过\n", target);
+      continue;
     }
 
     uint32_t t0 = millis();
@@ -241,6 +244,18 @@ void ClockManager::poll() {
 }
 
 // ---------------------------------------------------------------------------
+// 切换回时间屏幕时调用：清空增量重绘缓存，下一帧整屏重画
+// （表情包画面把整屏刷过后，日期/星期/水印才能重新画回来）
+// ---------------------------------------------------------------------------
+void ClockManager::requestFullRedraw() {
+  _footerDrawn = false;
+  _lastDate[0] = '\0';
+  _lastTime[0] = '\0';
+  _ipShown = false;
+  _warnDrawn = false;
+}
+
+// ---------------------------------------------------------------------------
 // 画日期+时间：白字横排，日期一行、时间一行（竖屏 172x320 居中）
 // ---------------------------------------------------------------------------
 void ClockManager::draw() {
@@ -254,14 +269,16 @@ void ClockManager::draw() {
   // 横屏布局（比例定位，换旋转方向也不跑偏）：上=日期，中=大号七段数码时间，下=品牌小字
   int16_t h = lcd.height();
 
-  // 首次显示：整屏清一次（清掉开机文字），画底部小字
-  if (!_footerDrawn) {
-    _footerDrawn = true;
-    lcd.fillScreen(FRAME_BG_RGB565);
-    lcd.drawTextCentered("Yiuk", h - 10, 1, TFT_DARKGREY);
-    _lastDate[0] = '\0';
-    _lastTime[0] = '\0';
-  }
+    // 首次显示：整屏清一次（清掉开机文字）；底部水印行先画上，
+    // 下面会根据是否显示 IP 再整行重绘（"Yiuk"  <->  "Yiuk  <IP>"）
+    if (!_footerDrawn) {
+      _footerDrawn = true;
+      lcd.fillScreen(FRAME_BG_RGB565);
+      _lastDate[0] = '\0';
+      _lastTime[0] = '\0';
+      _ipShown = false;                                   // 强制下方先画一次底部行
+      lcd.drawTextCentered("Yiuk", h - 12, 1, TFT_DARKGREY);
+    }
 
   // 日期：只在年月日/星期变化时重绘（一般一天一次）
   char dateBuf[20];
@@ -282,12 +299,24 @@ void ClockManager::draw() {
     lcd.drawTextCentered(timeBuf, h * 2 / 3, 1, TFT_WHITE, 7); // 只重绘时间区域
   }
 
-  // 掉线提示：右上角小红点（只在掉线/恢复那一刻画/擦一次，不反复刷屏）
+    // 掉线提示：右上角小红点（只在掉线/恢复那一刻画/擦一次，不反复刷屏）
   if (_linkLost && !_warnDrawn) {
     _warnDrawn = true;
     lcd.fillCircle(lcd.width() - 10, 10, 5, TFT_RED);
   } else if (!_linkLost && _warnDrawn) {
     _warnDrawn = false;
     lcd.fillCircle(lcd.width() - 10, 10, 5, FRAME_BG_RGB565);
+  }
+
+    // 底部一行：品牌水印 Yiuk 与 IP 同一行（联网但还没连上位机时显示
+  // "Yiuk  <IP>"，上位机连上后只留 "Yiuk"）。只在状态变化时整行重绘，不闪屏。
+    bool showIp = (WiFi.status() == WL_CONNECTED) && !telemetry.hasClient();
+  if (showIp != _ipShown) {
+    _ipShown = showIp;
+    // 文字以 h-12 为中心、高 8px，顶到 h-16；必须从 h-18 开始擦才能盖住顶部 2 行
+    lcd.fillRect(0, h - 18, lcd.width(), 16, FRAME_BG_RGB565);   // 先擦掉整行
+    String footer = "Yiuk";
+    if (showIp) footer += "  " + WiFi.localIP().toString();
+    lcd.drawTextCentered(footer.c_str(), h - 12, 1, TFT_DARKGREY);
   }
 }

@@ -37,6 +37,7 @@ int AnimationManager::pngDrawCallback(PNGDRAW* pDraw) {
       animMgr.themeCount++;
     }
   }
+  if ((pDraw->y & 0x0F) == 0) yield();   // 每 16 行喂一次看门狗，防大图解码触发重启
   return 1;   // PNGdec 1.1.x：返回非 0 表示继续解码下一行
 }
 
@@ -75,8 +76,16 @@ void AnimationManager::begin() {
       if (!dirPath.startsWith("/")) {
         dirPath = (rootPath == "/") ? rootPath + dirPath : rootPath + "/" + dirPath;
       }
-      // 只有内含 manifest.txt 的文件夹才算动画
-      if (sd.exists(dirPath + "/manifest.txt")) {
+      // 只有内含 manifest.txt 的文件夹才算动画；
+      // manifest 在但首帧文件不存在（半截上传残留/损坏）→ 跳过，避免播放时卡死
+      bool usable = sd.exists(dirPath + "/manifest.txt");
+      if (usable) {
+        if (!sd.exists(dirPath + "/frames/0000.png") && !sd.exists(dirPath + "/0000.png")) {
+          Serial.println("[Anim] 跳过(无首帧): " + dirPath);
+          usable = false;
+        }
+      }
+      if (usable) {
         anims[animCount].path = dirPath;
         anims[animCount].loaded = false;
         anims[animCount].frameCount = 0;
@@ -85,6 +94,7 @@ void AnimationManager::begin() {
       }
     }
     e.close();
+    yield();                             // 扫描可能耗时，喂看门狗防重启
   }
   root.close();
 
@@ -159,6 +169,7 @@ void AnimationManager::loadManifest(Animation& anim) {
 // 找不到则直接找 <动画目录>/<帧名>。
 // ---------------------------------------------------------------------------
 bool AnimationManager::drawFrame(const Animation& anim, int idx) {
+  frameDrawn = false;
   if (idx < 0 || idx >= (int)anim.frameCount) return false;
 
   // 找到 PNG 文件路径
@@ -220,8 +231,13 @@ bool AnimationManager::drawFrame(const Animation& anim, int idx) {
     lastW = pngW;
     lastH = pngH;
   }
+  uint32_t t0 = millis();
   while (png.decode(NULL, 0)) {
     // 每行经 pngDrawCallback 直接推到屏幕，同时累加主题色
+    if (millis() - t0 > PNG_DECODE_MAX_MS) {   // 坏帧防御：解码超时跳过该帧，防卡死
+      Serial.println("[Anim] 帧解码超时，已跳过: " + p);
+      break;
+    }
   }
   lcd.endWrite();
 
@@ -231,6 +247,7 @@ bool AnimationManager::drawFrame(const Animation& anim, int idx) {
     themeG = (uint8_t)(themeSumG / themeCount);
     themeB = (uint8_t)(themeSumB / themeCount);
   }
+  frameDrawn = true;                 // 本帧已画完，通知主循环把底部 IP 叠回来
   return true;
 }
 

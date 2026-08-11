@@ -1,16 +1,21 @@
-// TelemetryServer.h — TCP + JSON 遥测服务（Qt 上位机用）
-// 协议：上位机连接后发送 {"cmd":"get_status"}（一行一个 JSON，\n 结尾），
-//       板子返回一行 type=status 的状态 JSON
-//       （board 基本状态 / memory 内存 / storage 存储 / network 网络速率）。
+// TelemetryServer.h — TCP + JSON 遥测 + 表情包文件管理服务（Qt 上位机用）
+// 协议：上位机连接后发送一行 JSON（\n 结尾），板子返回一行 JSON；
+//       除状态/控制外，还支持把 gif_prepare.py 处理好的表情包上传到 SD 卡
+//       （put_file_start → 裸字节 → put_file 完成 ack）。
 #pragma once
 
 #include <Arduino.h>
 #include <WiFi.h>
+#include <SD.h>
 
 class TelemetryServer {
 public:
   void begin(uint16_t port = 9999);   // WiFi 已连接后调用一次
   void handle();                      // 主循环每轮调用（非阻塞）
+  bool hasClient() const { return _client && _client.connected(); }  // 是否有上位机连接（_client 为 mutable，可在 const 里调用）
+  // 正在上传：收单个文件(_receiving) 或 上传会话中(文件间隙等待 ack / 最后 reload)。
+  // 主循环据此持续显示“Receiving file...”提示，直到 reload 完成才恢复画面
+  bool isUploading() const { return _receiving || _uploadActive; }
 
 private:
   void _handleCommand(const String& line);
@@ -19,10 +24,27 @@ private:
   String _extractParam(const String& line, const char* key);   // 从 JSON 里取 "key":"value" 的 value
   void _ack(const String& cmd, bool ok);                       // 回复指令处理结果
 
+  // ---- 表情包文件管理（Qt“表情包管理”页用）----
+  void _listAnims();                             // get_anim_list
+  void _startPutFile(const String& path, uint32_t size);  // put_file_start → 随后收裸字节
+  void _sendFile(const String& path);            // get_file → 先回 file 头再发裸字节
+  void _deleteAnim(const String& name);          // del_anim
+
   uint16_t   _port = 9999;
   WiFiServer _server;
-  WiFiClient _client;
+  mutable WiFiClient _client;   // 3.3.x NetworkClient::connected() 非 const，故 mutable
+  IPAddress  _lastIp;           // 上次记录的 STA IP，变化时重建服务端
   String     _rxBuf;
+
+  // 接收文件（put_file）状态：_receiving=true 时 handle() 只收裸字节写 SD
+  bool     _receiving = false;
+  bool     _uploadActive = false;  // 上传会话中(首个 put_file_start → 最后 reload 完成)
+  uint32_t _uploadLastAct = 0;     // 上传会话最近活动时刻(ms)，异常中断后用于空闲超时清理
+  File     _recvFile;
+  String   _recvPath;    // 最终文件名（如 /gifs/xx/frames/0000.png）
+  String   _recvPart;    // 临时文件名（如 /gifs/xx/frames/0000.png.part）
+  uint32_t _recvRemaining = 0;
+  uint32_t _recvDeadline = 0;   // 接收无数据超时点（30s 自动放弃，防卡死）
 
   uint32_t _lastRateAt = 0;   // 速率统计窗口起点
   uint32_t _windowTx = 0;     // 本窗口发送字节数（板→上位机）

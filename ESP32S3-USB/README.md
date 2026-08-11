@@ -215,6 +215,10 @@ AnimationPlayer/
 - 协议：上位机发 `{"cmd":"get_status"}` → 板子返回一行 `type=status` 的 JSON（按 `\n` 分隔）
   控制：`{"cmd":"set_mode","mode":"auto|emoji|clock"}`、
   `{"cmd":"set_led","style":"default|rainbow|white_fade|off"}` → 板子回 `type=ack` 确认
+- 表情包文件管理（Qt“表情包管理”页）：
+  `{"cmd":"get_anim_list"}` 列出动画；`{"cmd":"put_file_start","path":"/gifs/...","size":N}`
+  后跟随 N 字节裸数据上传文件；`{"cmd":"get_file","path":"..."}` 下发文件（预览用）；
+  `{"cmd":"del_anim","name":"xx"}` 删除动画；上传/删除后发 `{"cmd":"reload_anims"}` 热重载
 - 板子 IP：看串口日志 `[Clock] 已连接 -YIUK-, IP=192.168.137.x`（Windows 热点下板子一般是 .2）
 - 端口：`config.h` 的 `TELEMETRY_PORT`（默认 9999）
 - 版本号：`config.h` 的 `FW_VERSION`（上位机“基本状态”显示）

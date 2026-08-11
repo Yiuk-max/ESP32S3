@@ -11,6 +11,7 @@ public:
   bool enabled() const { return _enabled; }
   void draw();                   // 画日期+时间（白字横排）
   void poll();                   // 周期检查 Wi-Fi 掉线/恢复 + 定时重新校时（主循环调用）
+  void requestFullRedraw();      // 切回时间屏幕时调用：清空增量重绘缓存，下一帧整屏重画
 
 private:
   struct VisibleAP {
@@ -29,6 +30,7 @@ private:
 
   // 增量重绘缓存：记录上次画的内容，内容没变就完全不重绘（不闪屏）
   bool _footerDrawn = false;         // 底部小字是否画过（只画一次）
+  bool _ipShown = false;             // 是否正在显示 IP 小字（状态变化时才重绘）
   char _lastDate[20] = {0};          // 上次画的日期字符串
   char _lastTime[12] = {0};          // 上次画的时间字符串
 

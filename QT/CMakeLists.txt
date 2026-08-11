@@ -28,6 +28,13 @@ target_link_libraries(Esp32TelemetryPanel PRIVATE
     Qt${QT_VERSION_MAJOR}::Network
 )
 
+# 把 tools/（gif_prepare.py + run.bat）复制到构建目录，运行时按可执行文件所在目录查找
+add_custom_command(TARGET Esp32TelemetryPanel POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${CMAKE_CURRENT_SOURCE_DIR}/tools ${CMAKE_BINARY_DIR}/tools
+    COMMENT "Copying tools/ (gif_prepare.py) to build dir"
+)
+
 # MSVC 下强制 UTF-8 源码编码（源码含中文注释，避免乱码/警告）
 if(MSVC)
     target_compile_options(Esp32TelemetryPanel PRIVATE /utf-8)

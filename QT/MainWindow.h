@@ -3,6 +3,7 @@
 #include <QMainWindow>
 #include <QLabel>
 #include <QProgressBar>
+#include <QProcess>
 
 #include "TelemetryClient.h"
 
@@ -13,6 +14,8 @@ class QPlainTextEdit;
 class QRadioButton;
 class QButtonGroup;
 class QTabWidget;
+class QListWidget;
+class QComboBox;
 
 // 主面板：连接控制 + 四块状态显示（基本状态 / 内存 / 存储 / 网络）+ 通信日志
 class MainWindow : public QMainWindow {
@@ -29,6 +32,17 @@ private slots:
     void onCommandAcked(const QString& cmd, bool ok);
     void onLedStyleClicked(int id);
     void onModeClicked(int id);
+
+    // ---- 表情包管理页 ----
+    void onAnimListReceived(const QStringList& anims);
+    void onAnimSelected(int row);
+    void onRefreshAnims();
+    void onUploadAnim();
+    void onDeleteAnim();
+    void onProcessFinished(int exitCode, QProcess::ExitStatus status);
+    void onUploadProgress(int done, int total);
+    void onUploadFinished(const QString& name, bool ok, const QString& msg);
+    void onFileReceived(const QString& path, const QByteArray& data);
     void onLog(const QString& line);
 
 private:
@@ -38,9 +52,11 @@ private:
     QWidget* buildStorageBox();
     QWidget* buildNetworkBox();
     QWidget* buildControlPage();     // 第二个页面：灯效 / 显示模式控制
+    QWidget* buildGifPage();         // 第三个页面：表情包管理(上传/预览/删除)
 
     void setConnState(const QString& text, const QString& color);
     void setControlEnabled(bool en);      // 控制页控件随连接状态启用/禁用
+    QString toolsDir() const;             // 构建目录下的 tools/ 路径(run.bat 所在)
 
     static QString formatBytes(quint64 v);
     static QString formatRate(quint64 bps);
@@ -95,4 +111,20 @@ private:
     QRadioButton* m_modeClock = nullptr;
     QButtonGroup* m_modeGroup = nullptr;
     QLabel*       m_ctrlStatus = nullptr;   // 指令应用结果提示
+    QComboBox*    m_logFreqCombo = nullptr; // 状态/日志自动刷新频率（控制页）
+
+    // 表情包管理页
+    QListWidget*  m_animList = nullptr;     // 板端动画列表
+    QLabel*       m_previewLabel = nullptr; // 预览（第一帧 PNG）
+    QPushButton*  m_refreshBtn = nullptr;
+    QPushButton*  m_uploadBtn = nullptr;
+    QPushButton*  m_deleteBtn = nullptr;
+    QProgressBar* m_uploadBar = nullptr;    // 上传进度
+    QLabel*       m_animStatus = nullptr;   // 处理/上传状态文字
+    QProcess*     m_proc = nullptr;         // 调用 run.bat 处理 GIF
+
+    QString m_uploadNamePending;   // 正在处理/上传的动画名
+    QString m_pendingSelect;       // 列表刷新后要自动选中的动画名
+    QString m_previewAnim;         // 当前预览的动画名
+    bool    m_previewFallback = false;  // 是否已尝试根目录直放帧
 };
