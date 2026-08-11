@@ -7,6 +7,7 @@
 #include "SDManager.h"
 #include "AppControl.h"
 #include "AnimationManager.h"
+#include "SettingsManager.h"
 
 TelemetryServer telemetry;   // 全局实例定义
 
@@ -190,16 +191,16 @@ void TelemetryServer::_handleCommand(const String& line) {
     _sendLine("{\"type\":\"pong\"}");
   } else if (cmd == "set_mode") {          // 显示模式：auto / emoji / clock
     String mode = _extractParam(line, "mode");
-    if (mode == "auto")  { appControl.mode = APP_AUTO;  appControl.modeChanged = true; _ack("set_mode", true); }
-    else if (mode == "emoji") { appControl.mode = APP_EMOJI; appControl.modeChanged = true; _ack("set_mode", true); }
-    else if (mode == "clock") { appControl.mode = APP_CLOCK; appControl.modeChanged = true; _ack("set_mode", true); }
+    if (mode == "auto")  { appControl.mode = APP_AUTO;  appControl.modeChanged = true; settingsSave(); _ack("set_mode", true); }
+    else if (mode == "emoji") { appControl.mode = APP_EMOJI; appControl.modeChanged = true; settingsSave(); _ack("set_mode", true); }
+    else if (mode == "clock") { appControl.mode = APP_CLOCK; appControl.modeChanged = true; settingsSave(); _ack("set_mode", true); }
     else _ack("set_mode", false);
   } else if (cmd == "set_led") {          // 灯效：default / rainbow / white_fade / off
     String style = _extractParam(line, "style");
-    if (style == "default")     { appControl.ledStyle = LED_DEFAULT;    appControl.ledChanged = true; _ack("set_led", true); }
-    else if (style == "rainbow") { appControl.ledStyle = LED_RAINBOW;    appControl.ledChanged = true; _ack("set_led", true); }
-    else if (style == "white_fade") { appControl.ledStyle = LED_WHITE_FADE; appControl.ledChanged = true; _ack("set_led", true); }
-    else if (style == "off")   { appControl.ledStyle = LED_OFF;        appControl.ledChanged = true; _ack("set_led", true); }
+    if (style == "default")     { appControl.ledStyle = LED_DEFAULT;    appControl.ledChanged = true; settingsSave(); _ack("set_led", true); }
+    else if (style == "rainbow") { appControl.ledStyle = LED_RAINBOW;    appControl.ledChanged = true; settingsSave(); _ack("set_led", true); }
+    else if (style == "white_fade") { appControl.ledStyle = LED_WHITE_FADE; appControl.ledChanged = true; settingsSave(); _ack("set_led", true); }
+    else if (style == "off")   { appControl.ledStyle = LED_OFF;        appControl.ledChanged = true; settingsSave(); _ack("set_led", true); }
     else _ack("set_led", false);
   } else if (cmd == "get_anim_list") {   // 列出板端动画（/gifs 下含 manifest.txt 的目录）
     _listAnims();

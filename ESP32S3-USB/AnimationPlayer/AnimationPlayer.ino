@@ -24,6 +24,7 @@
 #include "ClockManager.h"
 #include "TelemetryServer.h"
 #include "AppControl.h"
+#include "SettingsManager.h"
 
 // ---------- GPIO38 板载 WS2812 状态灯 ----------
 // 开机：柔和白色呼吸；播放：自动提取当前动画主题色
@@ -139,6 +140,10 @@ void setup() {
     fatal("SD ERROR", "check 14/15/16/21");
   }
   Serial.println("[Main] SD 卡初始化成功");
+
+  // 2.5 配置文件：没有 /config.json 就创建一个填默认参数，有就读取
+  //     （显示模式/灯效持久化，重启后保持上次选择，而不是每次都回“轮播”)
+  settingsInit();
 
   // 3. 扫描动画资源
   bootStatus("Scanning animations...");
