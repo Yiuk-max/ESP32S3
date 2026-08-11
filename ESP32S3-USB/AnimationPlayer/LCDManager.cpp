@@ -66,6 +66,23 @@ void LCDManager::drawTextCentered(const char* s, int16_t y, uint8_t size, uint16
   tft.setTextSize(1);
 }
 
+int16_t LCDManager::textWidth(const char* s, uint8_t size, uint8_t font) {
+  tft.setTextFont(font);
+  tft.setTextSize(size);
+  return tft.textWidth(s);
+}
+
+// 不擦背景，直接以 (cx, y) 为中心画文字（时钟分槽重绘时由调用方擦对应槽位）
+void LCDManager::drawTextAt(const char* s, int16_t cx, int16_t y, uint8_t size, uint16_t color, uint8_t font) {
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextFont(font);
+  tft.setTextSize(size);
+  tft.setTextColor(color);
+  tft.drawString(s, cx, y);
+  tft.setTextDatum(TL_DATUM);
+  tft.setTextSize(1);
+}
+
 void LCDManager::pushLine(int32_t x, int32_t y, int32_t w, uint16_t* data) {
   tft.pushImage(x, y, w, 1, data);
 }

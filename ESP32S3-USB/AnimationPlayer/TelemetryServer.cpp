@@ -98,6 +98,7 @@ void TelemetryServer::handle() {
       _recvDeadline = millis() + 30000;     // 每收到数据就顺延超时
       _uploadLastAct = millis();            // 顺延上传会话空闲计时
       _windowRx += n;
+      _totalRx   += n;                       // 累计网络流量（时钟屏负载显示用）
     }
     if (_recvRemaining == 0) {
       if (_recvFile) _recvFile.close();
@@ -128,6 +129,7 @@ void TelemetryServer::handle() {
   while (_client.available()) {
     char c = _client.read();
     _windowRx++;
+    _totalRx++;                              // 累计网络流量
     if (c == '\n') {
       _rxBuf.trim();
       if (_rxBuf.length()) _handleCommand(_rxBuf);
@@ -369,6 +371,7 @@ void TelemetryServer::_sendFile(const String& path) {
     if (n <= 0) break;
     _client.write(buf, n);
     _windowTx += n;
+    _totalTx   += n;                         // 累计网络流量
   }
   f.close();
 }
@@ -470,4 +473,5 @@ void TelemetryServer::_sendLine(const String& s) {
   _client.print(s);
   _client.print('\n');
   _windowTx += s.length() + 1;
+  _totalTx   += s.length() + 1;              // 累计网络流量
 }

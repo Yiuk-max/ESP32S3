@@ -2,6 +2,8 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <time.h>
+#include <freertos/FreeRTOS.h>     // uxTaskGetSystemState：CPU 负载统计
+#include <freertos/task.h>
 
 #include "ClockManager.h"
 #include "config.h"
@@ -250,13 +252,123 @@ void ClockManager::poll() {
 void ClockManager::requestFullRedraw() {
   _footerDrawn = false;
   _lastDate[0] = '\0';
-  _lastTime[0] = '\0';
+  _lastStatus[0] = '\0';            // 负载状态行：整屏重画后重新写一次
+  _lastStatusW = 0;                 // 字宽缓存清零
+  _lastStatusAt = 0;                // 重算门清零：切回来立即重算一次
+  _timeSlotsReady = false;          // 强制下一帧重测时间布局并整行重画
   _ipShown = false;
   _warnDrawn = false;
 }
 
 // ---------------------------------------------------------------------------
-// 画日期+时间：白字横排，日期一行、时间一行（竖屏 172x320 居中）
+// 时间分槽重绘：8 个槽位 (HH:MM:SS) 各自独立，只重画变化的那一位。
+// 关键点：数字用固定单元格宽（取最宽数字），冒号用自身宽——
+// 这样擦任意槽位都保证干净（不会残留更宽旧数字的边缘像素）。
+// ---------------------------------------------------------------------------
+void ClockManager::_layoutTime(const char* time, uint8_t font, int16_t fh) {
+  (void)fh;
+  // 最宽数字作为数字槽的固定宽度
+  uint16_t digitW = 0;
+  for (char c = '0'; c <= '9'; c++) {
+    char s[2] = { c, 0 };
+    uint16_t w = lcd.textWidth(s, 1, font);
+    if (w > digitW) digitW = w;
+  }
+  char col[2] = { ':', 0 };
+  uint16_t colonW = lcd.textWidth(col, 1, font);
+
+  uint16_t total = 6 * digitW + 2 * colonW;
+  int16_t left = (lcd.width() - (int16_t)total) / 2;
+
+  int16_t x = left;
+  for (int i = 0; i < 8; i++) {
+    _timeSlotsW[i] = (i == 2 || i == 5) ? colonW : digitW;   // 冒号槽 vs 数字槽
+    _timeSlotsX[i] = x + _timeSlotsW[i] / 2;
+    x += _timeSlotsW[i];
+  }
+  for (int i = 0; i < 8; i++) _lastSlot[i] = 0;   // 强制下一遍全部重画
+}
+
+void ClockManager::_drawTimeChar(int i, char ch, uint8_t font) {
+  char s[2] = { ch, 0 };
+  lcd.drawTextAt(s, _timeSlotsX[i], _timeY, 1, TFT_WHITE, font);
+  _lastSlot[i] = ch;
+}
+
+// 擦掉单个槽位（固定宽+边距），再画新字符——每次重绘面积只有 1 个数字/冒号
+void ClockManager::_drawTimeSlot(int i, char ch, uint8_t font, int16_t fh) {
+  lcd.fillRect(_timeSlotsX[i] - (int16_t)_timeSlotsW[i] / 2 - 2,
+               _timeY - fh / 2 - 2,
+               _timeSlotsW[i] + 4, fh + 4, FRAME_BG_RGB565);
+  _drawTimeChar(i, ch, font);
+}
+
+// 首次/整屏重画：整行区域擦一次，再逐槽画
+void ClockManager::_drawTimeAll(const char* time, uint8_t font, int16_t fh) {
+  int16_t left  = _timeSlotsX[0] - (int16_t)_timeSlotsW[0] / 2 - 2;
+  int16_t right = _timeSlotsX[7] + (int16_t)_timeSlotsW[7] / 2 + 2;
+  lcd.fillRect(left, _timeY - fh / 2 - 2, right - left, fh + 4, FRAME_BG_RGB565);
+  for (int i = 0; i < 8; i++) _drawTimeChar(i, time[i], font);
+}
+
+// ---------------------------------------------------------------------------
+// 系统负载（时钟屏日期下方一行）：CPU / 内存 / 存储 / 网络
+// ---------------------------------------------------------------------------
+// CPU 使用率：uxTaskGetSystemState 汇总所有任务运行时间，空闲任务(IDLE/IDLE1)
+// 运行时间占比即 CPU 空闲率，100-空闲率=负载。用相邻两次采样差值计算。
+uint8_t ClockManager::_cpuLoadPct() {
+  static uint32_t prevIdle = 0, prevTotal = 0;
+  TaskStatus_t tasks[24];
+  uint32_t total = 0;   // 3rd arg is configRUN_TIME_COUNTER_TYPE (= uint32_t here), NOT UBaseType_t
+  UBaseType_t n = uxTaskGetSystemState(tasks, 24, &total);
+  uint32_t idle = 0;
+  for (UBaseType_t i = 0; i < n; i++) {
+    if (strncmp(tasks[i].pcTaskName, "IDLE", 4) == 0) {
+      idle += (uint32_t)tasks[i].ulRunTimeCounter;
+    }
+  }
+  uint32_t dIdle  = idle - prevIdle;      // uint32 差值，天然处理回绕
+  uint32_t dTotal = total - prevTotal;
+  prevIdle  = idle;
+  prevTotal = total;
+  if (dTotal == 0) return 0;
+  uint32_t busy = (dTotal > dIdle) ? (dTotal - dIdle) : 0;
+  return (uint8_t)(((uint64_t)busy * 100) / dTotal);
+}
+
+// 组装负载文本：CPU%（1 秒窗口的真实值）、可用 RAM（16K 粒度，稳定）、SD 剩余空间、累计网络流量。
+// 各指标文本变化不频繁，整行只在文本变化时重绘（不闪屏）。
+// 字节数压成紧凑单位：→"xxxK" / "x.xM" / "x.xG"（各指标共用，过大不会撑宽一行）
+static void compactBytes(char* out, size_t n, uint64_t bytes) {
+  if (bytes >= 1000000000ULL)      snprintf(out, n, "%.1fG", (float)bytes / 1000000000.0f);
+  else if (bytes >= 1000000ULL)    snprintf(out, n, "%.1fM", (float)bytes / 1000000.0f);
+  else if (bytes >= 1000ULL)       snprintf(out, n, "%.0fK", (float)bytes / 1000.0f);
+  else                             snprintf(out, n, "%lluB", (unsigned long long)bytes);
+}
+
+void ClockManager::_formatStatus(char* buf, size_t n) {
+  uint32_t cpu = _cpuLoadPct();          // 直接显示真实值 0~100：空闲时小于 5%也能看到、播放/上传时跳动
+  if (cpu > 100) cpu = 100;
+
+  uint32_t heapK = (ESP.getFreeHeap() / 1024u + 8u) / 16u * 16u;      // 可用 RAM，16K 粒度，避免频繁变化
+  char ramS[10];
+  snprintf(ramS, sizeof ramS, "%uK", heapK);
+
+  uint64_t sdTotal = SD.totalBytes();
+  uint64_t sdUsed  = SD.usedBytes();
+  // FAT 下 usedBytes 可能返回 0：此时剩余按整卡容量处理（反正显示不变）
+  uint64_t sdFree  = (sdUsed > 0 && sdUsed < sdTotal) ? (sdTotal - sdUsed) : sdTotal;
+  char sdS[10];
+  compactBytes(sdS, sizeof sdS, sdFree);
+
+  char netS[10];
+  compactBytes(netS, sizeof netS, telemetry.trafficBytes());   // 累计收发合计
+
+  snprintf(buf, n, "CPU %u%% RAM %s SD %s NET %s", cpu, ramS, sdS, netS);
+}
+
+// ---------------------------------------------------------------------------
+// 画时间+日期+负载：白字横排，上=时间，中=日期+星期，下=负载，最下=品牌小字
 // ---------------------------------------------------------------------------
 void ClockManager::draw() {
   if (!_enabled) return;
@@ -266,7 +378,8 @@ void ClockManager::draw() {
   localtime_r(&t, &tm);
   if (tm.tm_year < 124) return;        // 时间未同步时不画
 
-  // 横屏布局（比例定位，换旋转方向也不跑偏）：上=日期，中=大号七段数码时间，下=品牌小字
+  // 横屏布局（比例定位，换旋转方向也不跑偏）：上=大号七段数码时间，中=日期+星期，
+  // 日期下方=系统负载（CPU/内存/存储/网络），最下=品牌小字
   int16_t h = lcd.height();
 
     // 首次显示：整屏清一次（清掉开机文字）；底部水印行先画上，
@@ -275,28 +388,62 @@ void ClockManager::draw() {
       _footerDrawn = true;
       lcd.fillScreen(FRAME_BG_RGB565);
       _lastDate[0] = '\0';
-      _lastTime[0] = '\0';
+      _timeSlotsReady = false;                            // 整屏已清，强制重测时间布局
       _ipShown = false;                                   // 强制下方先画一次底部行
       lcd.drawTextCentered("Yiuk", h - 12, 1, TFT_DARKGREY);
     }
 
-  // 日期：只在年月日/星期变化时重绘（一般一天一次）
+  // 日期+星期：在时间下方，只在年月日/星期变化时重绘（一般一天一次）
   char dateBuf[20];
   static const char* wd[] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
   snprintf(dateBuf, sizeof dateBuf, "%04d-%02d-%02d  %s",
            tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, wd[tm.tm_wday]);
   if (strcmp(dateBuf, _lastDate) != 0) {
     memcpy(_lastDate, dateBuf, sizeof _lastDate);
-    lcd.drawTextCentered(dateBuf, h / 5, 2, TFT_WHITE);        // 只重绘日期区域
+    lcd.drawTextCentered(dateBuf, h / 2, 2, TFT_WHITE);        // 只重绘日期区域
   }
 
-  // 时间：只在秒数变化时重绘时间区域（每秒一次，不碰整屏）
+  // 系统负载：CPU/内存/存储/网络（收发合计）——灰色小字，只在文本变化时重绘。
+  // 每秒最多重算一次（CPU 用 1 秒稳定窗口，避免每帧噪声）。
+  // 擦除区取 max(上次宽,本次宽)，文本变窄也不会残留旧像素。
+  uint32_t sNow = millis();
+  if (sNow - _lastStatusAt >= 1000) {
+    _lastStatusAt = sNow;
+    char statusBuf[48];
+    _formatStatus(statusBuf, sizeof statusBuf);
+    if (strcmp(statusBuf, _lastStatus) != 0) {
+      Serial.println("[Clock] 负载: " + String(statusBuf));   // 变化时打印（串口可验证实时性）
+      memcpy(_lastStatus, statusBuf, sizeof _lastStatus);
+      uint16_t sw = lcd.textWidth(statusBuf, 1, 2);
+      if (sw > _lastStatusW) _lastStatusW = sw;
+      const int16_t sy  = h * 3 / 4;      // 日期与水印之间的位置
+      const int16_t sfh = 16;             // font2 size1 字高
+      int16_t cx = lcd.width() / 2;
+      lcd.fillRect(cx - _lastStatusW / 2 - 2, sy - sfh / 2 - 2,
+                   _lastStatusW + 4, sfh + 4, FRAME_BG_RGB565);
+      lcd.drawTextAt(statusBuf, cx, sy, 1, TFT_DARKGREY, 2);
+    }
+  }
+
+    // 时间：8 个槽位(HH:MM:SS)独立重绘，只画变化的那一位——
+    // 原来每秒把整串擦掉重画（约 260px 宽一大片），现在秒个位每秒只擦画 1 位
   char timeBuf[12];
   snprintf(timeBuf, sizeof timeBuf, "%02d:%02d:%02d",
            tm.tm_hour, tm.tm_min, tm.tm_sec);
-  if (strcmp(timeBuf, _lastTime) != 0) {
-    memcpy(_lastTime, timeBuf, sizeof _lastTime);
-    lcd.drawTextCentered(timeBuf, h * 2 / 3, 1, TFT_WHITE, 7); // 只重绘时间区域
+  const uint8_t T_FONT = 7;          // 7 段数码
+  const int16_t T_FH = 48;           // font7 size1 字高
+  int16_t ty = h / 4;                // 时间移到屏幕上方
+  if (!_timeSlotsReady || ty != _timeY) {
+    _timeY = ty;
+    _layoutTime(timeBuf, T_FONT, T_FH);
+    _drawTimeAll(timeBuf, T_FONT, T_FH);
+    _timeSlotsReady = true;              // 关键：布局+首画完成，之后才走增量分支
+  } else {
+    for (int i = 0; i < 8; i++) {
+      if (timeBuf[i] != _lastSlot[i]) {
+        _drawTimeSlot(i, timeBuf[i], T_FONT, T_FH);
+      }
+    }
   }
 
     // 掉线提示：右上角小红点（只在掉线/恢复那一刻画/擦一次，不反复刷屏）

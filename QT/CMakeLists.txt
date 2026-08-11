@@ -21,6 +21,7 @@ add_executable(Esp32TelemetryPanel
     MainWindow.cpp
     TelemetryClient.h
     TelemetryClient.cpp
+    resources.qrc
 )
 
 target_link_libraries(Esp32TelemetryPanel PRIVATE
@@ -34,6 +35,13 @@ add_custom_command(TARGET Esp32TelemetryPanel POST_BUILD
             ${CMAKE_CURRENT_SOURCE_DIR}/tools ${CMAKE_BINARY_DIR}/tools
     COMMENT "Copying tools/ (gif_prepare.py) to build dir"
 )
+
+# Windows 可执行文件图标（资源管理器 / 任务栏 / Alt-Tab 显示的图标）
+if(WIN32)
+    set_target_properties(Esp32TelemetryPanel PROPERTIES
+        RC_ICONS "${CMAKE_CURRENT_SOURCE_DIR}/app.ico"
+    )
+endif()
 
 # MSVC 下强制 UTF-8 源码编码（源码含中文注释，避免乱码/警告）
 if(MSVC)

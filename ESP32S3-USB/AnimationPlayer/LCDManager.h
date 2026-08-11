@@ -21,6 +21,10 @@ public:
   void drawMessage(const char* line1, const char* line2 = nullptr);      // 居中显示文字
   void drawTextCentered(const char* s, int16_t y, uint8_t size, uint16_t color, uint8_t font = 1); // 水平居中一行文字
 
+  // 精细文字绘制（时钟分槽重绘用）：不擦除背景，文字以 (cx,cy) 为水平/垂直中心
+  int16_t textWidth(const char* s, uint8_t size, uint8_t font);
+  void drawTextAt(const char* s, int16_t cx, int16_t y, uint8_t size, uint16_t color, uint8_t font);
+
 private:
   TFT_eSPI tft;
 };

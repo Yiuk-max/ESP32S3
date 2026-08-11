@@ -16,6 +16,8 @@ public:
   // 正在上传：收单个文件(_receiving) 或 上传会话中(文件间隙等待 ack / 最后 reload)。
   // 主循环据此持续显示“Receiving file...”提示，直到 reload 完成才恢复画面
   bool isUploading() const { return _receiving || _uploadActive; }
+  // 开机至今累计网络流量（字节，收发合计）——时钟屏“网络”负载显示用
+  uint64_t trafficBytes() const { return _totalTx + _totalRx; }
 
 private:
   void _handleCommand(const String& line);
@@ -51,6 +53,8 @@ private:
   uint32_t _windowRx = 0;     // 本窗口接收字节数（上位机→板）
   uint32_t _uploadBps = 0;    // 上行速率（板→上位机）
   uint32_t _downloadBps = 0;  // 下行速率（上位机→板）
+  uint64_t _totalTx = 0;      // 开机累计发送字节（板→上位机，含 NTP/遥测/文件下发）
+  uint64_t _totalRx = 0;      // 开机累计接收字节（上位机→板）
 };
 
 // 全局实例（在 TelemetryServer.cpp 中定义）
