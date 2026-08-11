@@ -30,6 +30,11 @@ public:
   int  animationCount() const { return animCount; }
   const char* currentPath() const { return anims[curAnimIdx].path.c_str(); }
 
+  // 当前播放动画的主题色（每帧自动从画面提取）
+  void getThemeColor(uint8_t* r, uint8_t* g, uint8_t* b) const {
+    *r = themeR; *g = themeG; *b = themeB;
+  }
+
   // PNG 解码回调（静态，供 PNGdec 逐行调用；
   // PNGdec 1.1.x 要求返回 int，返回非 0 表示继续解码）
   static int pngDrawCallback(PNGDRAW* pDraw);
@@ -39,6 +44,10 @@ private:
   uint8_t* pngBuf = nullptr;       // 整帧 PNG 文件缓存(PSRAM)
   int16_t  drawX = 0, drawY = 0;   // 当前帧在屏幕上的绘制起点
   int16_t  lastW = 0, lastH = 0;   // 上一帧的尺寸（判断是否需清屏）
+
+  uint8_t  themeR = 255, themeG = 255, themeB = 255;   // 主题色 RGB
+  uint32_t themeSumR = 0, themeSumG = 0, themeSumB = 0;  // 主题色统计累加器
+  uint32_t themeCount = 0;                               // 参与统计的像素数
 
   Animation anims[MAX_ANIMS];
   int       animCount = 0;

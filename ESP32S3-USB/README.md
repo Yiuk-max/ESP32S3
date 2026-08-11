@@ -1,7 +1,14 @@
-# ESP32-S3-LCD-1.47 SD 卡动画播放器
+# ESP32-S3-LCD-1.47 小屏幕（GIF 播放器 + 时钟）
 
-在 Waveshare **ESP32-S3-LCD-1.47** 上循环播放 SD 卡里的多个 GIF 动画。
-每个 GIF 单独一个文件夹，每个 GIF 连续播放 N 遍后再切换下一个，全部播完回到第一个（无限循环）。
+在 Waveshare **ESP32-S3-LCD-1.47**（172x320 ST7789）上的小桌面屏，两个功能：
+
+- **GIF 动画播放**：循环播放 SD 卡里多个 GIF（每个文件夹一个动画，连续播 N 遍后切换，无限循环）
+- **时间屏幕**：联网 NTP 校时，横屏大数字时钟（日期 + 七段数码时间）
+
+> **当前开发阶段：时间功能。**
+> `AnimationPlayer.ino` 里的 GIF 播放入口暂时注释，开机联网成功后只显示时间屏幕。
+> 想恢复表情包播放：把 `AnimationPlayer.ino` 中
+> `原 GIF 播放 + 模式轮换入口（暂时注释）` 那段注释解开即可。
 
 ## 1. SD 卡布局
 
@@ -36,21 +43,38 @@ SD 卡
 | --- | --- | --- |
 | **TFT_eSPI** | LCD 驱动 | ✅ |
 | **PNGdec**（作者 bitbank2） | PNG 解码（支持透明合成） | ✅ |
-| Adafruit_NeoPixel | GPIO38 状态灯/彩虹渐变 | ✅（默认开启；不需要可在 `config.h` 里把 `USE_STATUS_LED` 改成 0） |
+| Adafruit_NeoPixel | GPIO38 状态灯（开机呼吸/播放主题色） | ✅（默认开启；不需要可在 `config.h` 里把 `USE_STATUS_LED` 改成 0） |
 
 库管理器搜索安装：`TFT_eSPI`、`PNGdec`、`Adafruit_NeoPixel`。
 
 ## 3. 配置 TFT_eSPI（关键！）
 
-打开已安装的 `TFT_eSPI/User_Setup.h`，**注释掉其它全部驱动/引脚定义**，
-只保留下面内容（粘贴到文件末尾也行，但要注意先把原有的驱动宏注释掉）：
+需要满足：`ST7789_DRIVER`、`TFT_WIDTH 172 / TFT_HEIGHT 320`、正确的引脚、`USE_HSPI_PORT`，
+以及字体 `LOAD_GLCD + LOAD_FONT2 + LOAD_FONT7`（font7 = 时钟用的大号七段数码字体）。
+
+| 引脚 | GPIO | | 引脚 | GPIO |
+| --- | --- | --- | --- | --- |
+| MOSI | 45 | | CS | 42 |
+| SCLK | 40 | | DC | 41 |
+| RST | 39 | | Backlight | 48 |
+
+两种配置方式（二选一）：
+
+**方式一（推荐，本项目实际使用）**：改 `TFT_eSPI/User_Setup_Select.h`，
+只放开 Waveshare 专用配置那一行，其余 setup 全部保持注释：
+
+```cpp
+#include <User_Setups/Setup_Waveshare_ESP32S3_LCD147.h>   // ← 只留这一行
+```
+
+该文件已内置正确的 ST7789 驱动、引脚和全部字体，无需再改。
+
+**方式二**：直接改 `TFT_eSPI/User_Setup.h`，注释掉其它驱动/引脚，保留：
 
 ```cpp
 #define ST7789_DRIVER
-
 #define TFT_WIDTH  172
 #define TFT_HEIGHT 320
-
 #define TFT_MOSI 45
 #define TFT_SCLK 40
 #define TFT_CS   42
@@ -61,10 +85,10 @@ SD 卡
 // 重要：LCD 走 HSPI(SPI3)，SD 卡走 FSPI(SPI2)，两个 SPI 才不会冲突
 #define USE_HSPI_PORT
 
-// 字体（画错误提示要用）
+// 字体（错误提示 + 时钟大数字）
 #define LOAD_GLCD
 #define LOAD_FONT2
-#define LOAD_FONT4
+#define LOAD_FONT7
 
 #define SPI_FREQUENCY       40000000
 #define SPI_READ_FREQUENCY  20000000
@@ -72,6 +96,7 @@ SD 卡
 
 > ⚠️ `USE_HSPI_PORT` 必须加：板上 SD 卡占用了 FSPI(SPI2)，
 > TFT_eSPI 默认也用 SPI2 会冲突，必须让屏幕走 SPI3(HSPI)。
+> ⚠️ 屏幕方向不需要改 TFT_eSPI，由工程 `config.h` 的 `LCD_ROTATION` 控制。
 
 ## 4. Arduino IDE 烧录设置
 
@@ -91,23 +116,80 @@ AnimationPlayer/
 ├── config.h                 ← 所有可调参数
 ├── LCDManager.h/.cpp        ← LCD 封装 (TFT_eSPI)
 ├── SDManager.h/.cpp         ← SD 卡封装 (FSPI)
-└── AnimationManager.h/.cpp  ← 动画扫描/解析/播放
+├── AnimationManager.h/.cpp  ← 动画扫描/解析/播放
+└── ClockManager.h/.cpp      ← 联网校时 / 时间屏幕 / Wi-Fi 保活
 ```
 
 ## 5. 常用设置（config.h）
 
 ```cpp
+// ===== 屏幕 =====
+#define LCD_ROTATION  3             // 0/2=竖屏(172x320)  1/3=横屏(320x172，3=倒置180°)
+
+// ===== GIF 动画 =====
 #define ANIM_ROOT_DIR  "/gifs"     // 动画根目录
 #define PLAYS_PER_GIF  3           // 每个 GIF 连续播放几遍再切换
 #define FRAME_BG_RGB565 0x0000     // 透明背景合成色（0x0000=黑，0xFFFF=白）
 
-// 状态灯（GPIO38 WS2812）彩虹渐变
-#define USE_STATUS_LED 1           // 1=开彩虹，0=关（关掉可不用 Adafruit_NeoPixel 库）
-#define RAINBOW_UPDATE_MS 20       // 每步更新间隔(ms)，越小越平滑
-#define RAINBOW_HUE_STEP 512       // 每步色相增量，越大转得越快（约2.6s一圈）
+// ===== 状态灯（GPIO38 WS2812）=====
+#define USE_STATUS_LED 1           // 1=开，0=关（关掉可不用 Adafruit_NeoPixel 库）
+#define LED_BRIGHTNESS 80          // 灯亮度上限(0~255)，想更柔和就调小
+#define LED_UPDATE_MS 30           // 灯刷新间隔(ms)，越小越跟手
+
+// ===== 开机动画 =====
+#define BOOT_TEXT "-Yiuk-"         // 开机显示的品牌文字（白色居中）
+
+// ===== 联网 & 时间屏幕 =====
+// 连接顺序：WIFI_SSID_1 → WIFI_SSID_2（注释掉的取消注释即参与连接）
+// 注意：ESP32 只支持 2.4G，5G 频段连不上
+#define WIFI_SSID_1 "-YIUK-"       // 电脑热点（带横杠全大写；手机热点才是 Yiuk）
+#define WIFI_PASS_1 "Der778899"
+#define WIFI_TIMEOUT_1 5000         // 连接超时(ms)
+// #define WIFI_SSID_2 "杜"        // 备用网络（家庭 2.4G Wi-Fi）
+// #define WIFI_PASS_2 "13722902027"
+// #define WIFI_TIMEOUT_2 3000
+#define NTP_SERVER1 "ntp.aliyun.com"    // NTP 服务器
+#define NTP_SERVER2 "ntp.ntsc.ac.cn"
+#define TZ_OFFSET_SEC (8 * 3600)    // 东八区
+
+// ===== 模式轮换（GIF 恢复播放时才生效）=====
+#define EMOJI_PLAY_MS 30000         // 表情包模式时长(ms)
+#define CLOCK_PLAY_MS 10000         // 时间屏幕时长(ms)
 ```
 
-## 6. 调试
+## 6. 时间屏幕说明
+
+横屏布局（`LCD_ROTATION` = 1/3 时屏幕为 320x172）：
+
+```
+┌──────────────────────────────────┐
+│       2025-01-01  Wed            │  ← 日期（font2）
+│                                  │
+│     ▓▓:▓▓:▓▓  大号七段数码        │  ← 时间（font7，48px 高）
+│                                  │
+│            Yiuk                  │  ← 品牌小字（底部）
+└──────────────────────────────────┘
+```
+
+工作方式：
+
+- 开机按顺序尝试连接 `config.h` 里配置的网络（`WIFI_SSID_1` → `WIFI_SSID_2`），成功后 NTP 校时（东八区）。
+- 连不上网则时间屏幕不启用，屏幕保持黑屏（检查热点是否开启/密码是否正确即可）。
+- **增量重绘，不闪屏**：`ClockManager::draw()` 缓存上次画的日期/时间字符串，
+  内容没变就完全不重绘；只有秒数变了才重绘时间那一行，日期一天才重绘一次，底部小字只画一次。
+- **掉线检测 + 自动重连**：每 2s 检查一次 Wi-Fi 是否在线。热点突然关闭/断网时，
+  屏幕右上角亮**红点**提示，并每隔 5s 尝试自动重连（连回后红点消失并立即重新校时）。
+  连续重连 6 次失败会暂停 2 分钟再试，避免一直卡在重连上。
+- **定时重新校时**：联网期间每 1 小时自动 NTP 校时一次，防止长时间运行后时钟漂移。
+  参数在 `config.h` 的 `WIFI_POLL_MS / WIFI_RECONNECT_* / NTP_RESYNC_MS` 里可调。
+- 星期用英文缩写（`Sun`/`Mon`…）：TFT_eSPI 内置字体不支持中文，想要中文星期需另嵌中文字库。
+- 布局按屏幕高度比例计算（`h/5`、`h*2/3`），改旋转方向也不会跑偏。
+
+相关文件：`ClockManager.h/.cpp`（联网校时 + 绘制 + Wi-Fi 保活）。
+
+---
+
+## 7. 调试
 
 | 现象 | 检查 |
 | --- | --- |
@@ -115,9 +197,14 @@ AnimationPlayer/
 | 屏幕颜色红蓝颠倒 | 把 `config.h` 里 `PNG_RGB565_BIG_ENDIAN_PREF` 改成 `0` |
 | LCD 提示 `SD ERROR` | SD 卡引脚 14/15/16/21；卡是否 FAT32 格式 |
 | LCD 提示 `NO ANIMATION` | `/gifs` 下是否放了带 `manifest.txt` 的文件夹 |
+| 时间屏幕不显示 | 看串口是否提示 `未连接网络`；Wi-Fi 是否 2.4G 频段；热点/密码是否正确 |
+| 屏幕方向不对 | 改 `config.h` 的 `LCD_ROTATION`（0/2=竖屏，1/3=横屏） |
+| 时间屏幕闪屏 | 新版已改为增量重绘（每秒只刷时间一行）；若仍闪屏确认烧录的是最新固件 |
+| 右上角出现红点 | 说明 Wi-Fi 掉线了（比如热点被关），时间不再校时但仍继续走；会自动尝试重连，连上后红点消失 |
+| 开机画面一半 logo 一半表情包 | 旧版清屏用了竖屏尺寸导致残留；新版已改用旋转后实际屏幕尺寸，并让表情包在开机动画播完后再开始 |
 | 串口看日志 | 打开 Arduino IDE 串口监视器(115200) |
 
-## 7. 资源生产流程
+## 8. 资源生产流程
 
 ```
 Python 工具 (gif_prepare.py / run.bat)

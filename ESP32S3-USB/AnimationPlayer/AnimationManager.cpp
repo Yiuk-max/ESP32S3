@@ -23,6 +23,20 @@ int AnimationManager::pngDrawCallback(PNGDRAW* pDraw) {
   static uint16_t line[PNG_LINE_MAX];
   animMgr.png.getLineAsRGB565(pDraw, line, PNG_565_ORDER, FRAME_BG_RGB24);
   lcd.pushLine(animMgr.drawX, animMgr.drawY + pDraw->y, pDraw->iWidth, line);
+
+  // 主题色提取：累加“非背景”(亮度足够)像素，跳过透明合成的黑色背景
+  for (int x = 0; x < pDraw->iWidth; x++) {
+    uint16_t p = line[x];
+    uint8_t r = (p >> 11) & 0x1F; r = (r << 3) | (r >> 2);
+    uint8_t g = (p >> 5)  & 0x3F; g = (g << 2) | (g >> 4);
+    uint8_t b = p & 0x1F;         b = (b << 3) | (b >> 2);
+    if ((uint32_t)r * 3 + (uint32_t)g * 6 + (uint32_t)b > 280) {  // 加权亮度>28
+      animMgr.themeSumR += r;
+      animMgr.themeSumG += g;
+      animMgr.themeSumB += b;
+      animMgr.themeCount++;
+    }
+  }
   return 1;   // PNGdec 1.1.x：返回非 0 表示继续解码下一行
 }
 
@@ -87,7 +101,15 @@ void AnimationManager::begin() {
 
   if (animCount > 0) {
     playing = true;
-    switchTo(0);
+    // 注意：这里不再立刻 switchTo(0) 画第一帧！
+    // 否则开机动画(品牌文字)还没展示完就被表情包盖住，
+    // 而且开机阶段画面会停留在“半 logo 半表情包”的混合状态。
+    // 改为只初始化状态，真正开始播放时由 update() 显示第一帧。
+    curAnimIdx = 0;
+    curFrame = 0;
+    loopCount = 0;
+    lastFrameTime = 0;      // 0 = 还没显示过第一帧（首次 update() 才画）
+    Serial.printf("[Anim] 找到 %d 个动画\n", animCount);
   } else {
     playing = false;
     Serial.println("[Anim] 未找到任何动画资源");
@@ -172,10 +194,18 @@ bool AnimationManager::drawFrame(const Animation& anim, int idx) {
     return false;
   }
 
+  themeSumR = themeSumG = themeSumB = 0;   // 本帧主题色统计清零
+  themeCount = 0;
+
   // 居中放置（不同尺寸帧都能自适应）；超出屏幕时钳到 0 避免负坐标
-  drawX = (LCD_WIDTH - png.getWidth()) / 2;
+  // 注意：必须用 lcd.width()/lcd.height()（旋转后的实际尺寸），
+  // 不能用 config.h 里的 LCD_WIDTH/LCD_HEIGHT（竖屏 172x320），
+  // 否则横屏(320x172)下帧会画偏、清屏也只清一半（开机 logo 残留的根因）。
+  int16_t sw = lcd.width();
+  int16_t sh = lcd.height();
+  drawX = (sw - png.getWidth()) / 2;
   if (drawX < 0) drawX = 0;
-  drawY = (LCD_HEIGHT - png.getHeight()) / 2;
+  drawY = (sh - png.getHeight()) / 2;
   if (drawY < 0) drawY = 0;
 
   int16_t pngW = png.getWidth();
@@ -186,14 +216,21 @@ bool AnimationManager::drawFrame(const Animation& anim, int idx) {
   // 只有帧尺寸/位置变化时（换动画、或帧大小不同）才清一次屏。
   lcd.startWrite();
   if (pngW != lastW || pngH != lastH) {
-    lcd.fillRect(0, 0, LCD_WIDTH, LCD_HEIGHT, FRAME_BG_RGB565);
+    lcd.fillRect(0, 0, sw, sh, FRAME_BG_RGB565);
     lastW = pngW;
     lastH = pngH;
   }
   while (png.decode(NULL, 0)) {
-    // 每行经 pngDrawCallback 直接推到屏幕
+    // 每行经 pngDrawCallback 直接推到屏幕，同时累加主题色
   }
   lcd.endWrite();
+
+  // 更新主题色（画面平均色）；全黑/无内容则保持上一帧颜色
+  if (themeCount > 0) {
+    themeR = (uint8_t)(themeSumR / themeCount);
+    themeG = (uint8_t)(themeSumG / themeCount);
+    themeB = (uint8_t)(themeSumB / themeCount);
+  }
   return true;
 }
 
@@ -211,7 +248,8 @@ void AnimationManager::switchTo(int idx) {
   if (!anim.loaded) loadManifest(anim);
 
   // 切动画时先整屏清成背景色，避免不同尺寸帧留下残影
-  lcd.fillRect(0, 0, LCD_WIDTH, LCD_HEIGHT, FRAME_BG_RGB565);
+  // 用旋转后的实际屏幕尺寸，保证横屏时整屏都被清掉
+  lcd.fillRect(0, 0, lcd.width(), lcd.height(), FRAME_BG_RGB565);
   if (anim.frameCount > 0) drawFrame(anim, 0);
 
   lastFrameTime = millis();
@@ -232,6 +270,15 @@ void AnimationManager::update() {
   }
 
   uint32_t now = millis();
+
+  // 首次播放（begin 只扫描没画图）：先清屏（清掉开机 logo）再显示第一帧
+  if (lastFrameTime == 0) {
+    lcd.fillRect(0, 0, lcd.width(), lcd.height(), FRAME_BG_RGB565);
+    drawFrame(anim, 0);
+    lastFrameTime = now;
+    return;
+  }
+
   if (now - lastFrameTime >= anim.frames[curFrame].dur) {
     lastFrameTime = now;
 

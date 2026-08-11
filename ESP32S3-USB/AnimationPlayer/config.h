@@ -1,5 +1,3 @@
-
-
 // config.h — 所有可调参数集中在此，改这里即可
 #pragma once
 
@@ -7,6 +5,9 @@
 #define LCD_WIDTH     172
 #define LCD_HEIGHT    320
 #define TFT_BL_PIN    48     // 背光 GPIO（上电必须拉高）
+
+// 屏幕旋转：0=竖屏(172x320)  1=横屏(320x172)  2=竖屏倒置  3=横屏倒置(180°)
+#define LCD_ROTATION  3
 
 // ===================== SD 卡 =====================
 #define SD_CS_PIN     21
@@ -38,12 +39,46 @@
 #define PNG_RGB565_BIG_ENDIAN_PREF 1
 
 // ===================== 状态灯(可选) =====================
-// GPIO38 板载 WS2812 RGB LED，播放时跑彩虹渐变（红→橙→黄→绿→蓝→紫→红）。
+// GPIO38 板载 WS2812 RGB LED：
+//   开机 → 柔和白色呼吸；播放 → 自动提取当前动画主题色（每帧跟随画面）。
 // 使用需要安装 Adafruit_NeoPixel 库；
 // 如果没装该库，请把 USE_STATUS_LED 设为 0 再编译。
 #define USE_STATUS_LED 1
 #define STATUS_LED_PIN 38
+#define LED_BRIGHTNESS 80      // 灯亮度上限(0~255)，想更柔和就调小
+#define LED_UPDATE_MS 30       // 灯刷新间隔(ms)，越小越跟手
 
-// 彩虹渐变参数
-#define RAINBOW_UPDATE_MS 20     // 每步更新间隔(ms)，越小越平滑
-#define RAINBOW_HUE_STEP 512     // 每步色相增量(0~65535)，越大转得越快（约2.6s转一圈）
+// ===================== 开机动画 =====================
+#define BOOT_TEXT   "-Yiuk-"   // 开机动画显示的文字（白色居中）
+
+// ===================== 联网 & 时间屏幕 =====================
+// 时间屏幕模式需要联网+NTP 校时；连不上则不开启该模式。
+// 注意：ESP32-S3 只支持 2.4GHz，5GHz 频段的网络连不上。
+// 当前只连电脑热点 -YIUK-（注意是带横杠的全大写，手机热点才是 Yiuk）；
+// 备用网络已注释，需要时取消注释即可。
+#define WIFI_SSID_1    "-YIUK-"
+#define WIFI_PASS_1    "Der778899"
+#define WIFI_TIMEOUT_1 5000        // 连接超时(ms)
+
+// 备用网络（家庭 2.4GHz Wi-Fi）：取消注释即参与连接（在 SSID_1 之后尝试）
+// #define WIFI_SSID_2    "杜"
+// #define WIFI_PASS_2    "13722902027"
+// #define WIFI_TIMEOUT_2 3000
+
+#define NTP_SERVER1    "ntp.aliyun.com"    // NTP 服务器
+#define NTP_SERVER2    "ntp.ntsc.ac.cn"
+#define TZ_OFFSET_SEC  (8 * 3600)    // 东八区
+
+// ===================== Wi-Fi 保活 & 定时校时 =====================
+// 防止“突然关掉热点自己不知道”：运行中周期检查网络状态，
+// 掉线时屏幕右上角亮红点，并自动尝试重连；恢复/定时自动重新 NTP 校时。
+#define WIFI_POLL_MS        2000              // 每 2s 检查一次 Wi-Fi 是否在线
+#define WIFI_RECONNECT_GAP  5000              // 掉线后每隔 5s 尝试重连一次
+#define WIFI_RECONNECT_MAX  6                 // 连续重连 6 次仍失败 → 暂停一段时间再试
+#define WIFI_RETRY_BACKOFF  120000            // 重连失败后的退避时间(ms)=2 分钟
+#define NTP_RESYNC_MS       (60UL * 60 * 1000) // 每 1 小时自动重新校时一次（防长时间漂移）
+
+// ===================== 模式轮换 =====================
+// 表情包模式 与 时间屏幕模式 轮番播放
+#define EMOJI_PLAY_MS  30000       // 表情包模式持续时长(ms)
+#define CLOCK_PLAY_MS  10000       // 时间屏幕持续时长(ms)
