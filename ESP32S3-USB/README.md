@@ -117,7 +117,8 @@ AnimationPlayer/
 ├── LCDManager.h/.cpp        ← LCD 封装 (TFT_eSPI)
 ├── SDManager.h/.cpp         ← SD 卡封装 (FSPI)
 ├── AnimationManager.h/.cpp  ← 动画扫描/解析/播放
-└── ClockManager.h/.cpp      ← 联网校时 / 时间屏幕 / Wi-Fi 保活
+├── ClockManager.h/.cpp      ← 联网校时 / 时间屏幕 / Wi-Fi 保活
+└── TelemetryServer.h/.cpp   ← TCP+JSON 遥测（Qt 上位机）
 ```
 
 ## 5. 常用设置（config.h）
@@ -203,6 +204,18 @@ AnimationPlayer/
 | 右上角出现红点 | 说明 Wi-Fi 掉线了（比如热点被关），时间不再校时但仍继续走；会自动尝试重连，连上后红点消失 |
 | 开机画面一半 logo 一半表情包 | 旧版清屏用了竖屏尺寸导致残留；新版已改用旋转后实际屏幕尺寸，并让表情包在开机动画播完后再开始 |
 | 串口看日志 | 打开 Arduino IDE 串口监视器(115200) |
+
+## 7. Qt 上位机遥测
+
+板子联网后，会在 TCP 9999 端口开启 JSON 遥测服务（`TelemetryServer.h/.cpp`），
+配合仓库根目录 `QT/` 的 Qt 上位机（CMake 工程）可实时查看：
+板子基本状态、内存（堆/PSRAM）、SD 卡存储、网络上下行速率。
+
+- 协议：上位机发 `{"cmd":"get_status"}` → 板子返回一行 `type=status` 的 JSON（按 `\n` 分隔）
+- 板子 IP：看串口日志 `[Clock] 已连接 -YIUK-, IP=192.168.137.x`（Windows 热点下板子一般是 .2）
+- 端口：`config.h` 的 `TELEMETRY_PORT`（默认 9999）
+- 版本号：`config.h` 的 `FW_VERSION`（上位机“基本状态”显示）
+- 详细说明见 `QT/README.md`
 
 ## 8. 资源生产流程
 

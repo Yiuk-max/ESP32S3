@@ -1,0 +1,34 @@
+cmake_minimum_required(VERSION 3.16)
+
+project(Esp32TelemetryPanel VERSION 1.0.0 LANGUAGES CXX)
+
+# 自动处理 Qt 的 moc / uic / rcc
+set(CMAKE_INCLUDE_CURRENT_DIR ON)
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
+set(CMAKE_AUTOUIC ON)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# 优先 Qt6，找不到则回退 Qt5（代码里已做 Qt5/Qt6 API 兼容处理）
+find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Widgets Network)
+find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets Network)
+
+add_executable(Esp32TelemetryPanel
+    main.cpp
+    MainWindow.h
+    MainWindow.cpp
+    TelemetryClient.h
+    TelemetryClient.cpp
+)
+
+target_link_libraries(Esp32TelemetryPanel PRIVATE
+    Qt${QT_VERSION_MAJOR}::Widgets
+    Qt${QT_VERSION_MAJOR}::Network
+)
+
+# MSVC 下强制 UTF-8 源码编码（源码含中文注释，避免乱码/警告）
+if(MSVC)
+    target_compile_options(Esp32TelemetryPanel PRIVATE /utf-8)
+endif()

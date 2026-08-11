@@ -22,6 +22,7 @@
 #include "SDManager.h"
 #include "AnimationManager.h"
 #include "ClockManager.h"
+#include "TelemetryServer.h"
 
 // ---------- GPIO38 板载 WS2812 状态灯 ----------
 // 开机：柔和白色呼吸；播放：自动提取当前动画主题色
@@ -125,6 +126,13 @@ void setup() {
     Serial.println("[Main] 未连接网络，时间屏幕暂不启用");
   }
 
+  // 5. 遥测服务：Qt 上位机通过 TCP + JSON 获取状态（需已联网）
+  if (clockEnabled) {
+    telemetry.begin(TELEMETRY_PORT);
+  } else {
+    Serial.println("[Main] 未连接网络，遥测服务未启动");
+  }
+
 #if USE_STATUS_LED
   ledPlayMode = false;  // 时间开发阶段：LED 保持开机白色呼吸（GIF 恢复时再改回 true）
 #endif
@@ -137,6 +145,8 @@ void loop() {
 
   // 周期检测 Wi-Fi 掉线/恢复 + 定时重新校时（掉线时右上角亮红点）
   clockMgr.poll();
+
+  telemetry.handle();                 // 处理上位机 TCP 遥测请求（非阻塞）
 
   // ============ 时间功能开发阶段：只播放时间屏幕 ============
   // GIF 播放入口（animMgr.update()）与模式轮换暂时注释；

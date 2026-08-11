@@ -1,0 +1,22 @@
+# 编译产物
+build/
+build-*/
+cmake-build-*/
+*.o
+*.obj
+*.exe
+*.out
+
+# Qt Creator 缓存/项目文件
+.qtc_clangd/
+QT/esp32s3-usb.creator
+QT/esp32s3-usb.files
+QT/esp32s3-usb.includes
+QT/esp32s3-usb.config
+QT/esp32s3-usb.cflags
+QT/esp32s3-usb.cxxflags
+
+# IDE
+.vscode/
+.idea/
+*.swp

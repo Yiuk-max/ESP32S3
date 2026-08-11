@@ -1,0 +1,84 @@
+#pragma once
+
+#include <QObject>
+#include <QString>
+#include <QAbstractSocket>
+
+class QTcpSocket;
+class QTimer;
+
+// 一次完整的状态快照（与板端 JSON 字段一一对应）
+struct StatusData {
+    bool valid = false;
+
+    // ---- board 基本状态 ----
+    QString chip;                 // 芯片型号, 如 ESP32-S3
+    int     cores = 0;            // 核心数
+    int     freqMHz = 0;          // 主频 MHz
+    QString fw;                   // 固件版本
+    QString mode;                 // 运行模式, 如 clock
+    quint64 uptimeMs = 0;         // 运行时长 ms
+    QString localIp;              // 板子本地 IP
+
+    // ---- memory 内存 ----
+    quint32 heapTotal = 0;        // 堆总量
+    quint32 heapFree  = 0;        // 当前空闲堆
+    quint32 heapMinFree = 0;      // 历史最小空闲堆
+    quint32 psramTotal = 0;       // PSRAM 总量
+    quint32 psramFree  = 0;       // PSRAM 空闲
+
+    // ---- storage SD 卡 ----
+    bool    sdReady = false;
+    quint64 sdTotal = 0;          // 总容量
+    quint64 sdUsed  = 0;          // 已用
+
+    // ---- network 网络 ----
+    bool    netConnected = false;
+    int     rssi = 0;             // 信号强度 dBm
+    quint32 uploadBps = 0;        // 上行速率 板→上位机
+    quint32 downloadBps = 0;      // 下行速率 上位机→板
+
+    // ---- 其它 ----
+    qint64  ts = 0;               // 板端 unix 时间戳
+
+    quint32 heapUsed() const  { return heapTotal >= heapFree  ? heapTotal  - heapFree  : 0; }
+    quint32 psramUsed() const { return psramTotal >= psramFree ? psramTotal - psramFree : 0; }
+    quint64 sdFree() const    { return sdTotal >= sdUsed      ? sdTotal    - sdUsed     : 0; }
+};
+
+// TCP + JSON 通信客户端：连接板子 → 发 {"cmd":"get_status"} → 收 status JSON
+class TelemetryClient : public QObject {
+    Q_OBJECT
+public:
+    explicit TelemetryClient(QObject* parent = nullptr);
+    ~TelemetryClient() override;
+
+    bool isConnected() const;
+
+public slots:
+    void connectToHost(const QString& host, quint16 port);
+    void disconnectFromHost();
+    void requestStatus();                 // 手动请求一次状态
+    void setAutoRequestInterval(int ms);  // 周期自动请求, 0 = 关闭
+
+signals:
+    void connected();
+    void disconnected();
+    void errorOccurred(const QString& message);
+    void statusReceived(const StatusData& status);
+    void logMessage(const QString& line);   // 调试日志（原始收发 JSON 等）
+
+private slots:
+    void onSocketConnected();
+    void onSocketDisconnected();
+    void onSocketReadyRead();
+    void onSocketError(QAbstractSocket::SocketError error);
+
+private:
+    void sendLine(const QString& line);
+    void handleIncoming(const QByteArray& data);
+
+    QTcpSocket* m_socket = nullptr;
+    QTimer*     m_autoTimer = nullptr;
+    QByteArray  m_buffer;                 // 粘包/拆包缓冲
+};
