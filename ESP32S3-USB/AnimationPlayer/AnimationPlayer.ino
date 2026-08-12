@@ -142,8 +142,9 @@ void setup() {
   Serial.println("[Main] SD 卡初始化成功");
 
   // 2.5 配置文件：没有 /config.json 就创建一个填默认参数，有就读取
-  //     （显示模式/灯效持久化，重启后保持上次选择，而不是每次都回“轮播”)
+  //     （显示模式/灯效/亮度持久化，重启后保持上次选择，而不是每次都回“轮播”)
   settingsInit();
+  lcd.setBrightness(appControl.brightness);   // 应用配置里保存的背光亮度(0~255)
 
   // 3. 扫描动画资源
   bootStatus("Scanning animations...");
@@ -208,11 +209,14 @@ static void switchToClock() {
 }
 
 // 表情包播放时底部叠一行 IP（联网但还没连上位机时显示，连上后自动消失——
-// 和时钟屏同一行为）。动画每帧整屏重画会盖掉它，所以只在刚画完一帧后叠一次。
+// 和时钟屏同一行为）。表情包在左边面板，IP 也叠在左面板底部，
+// 避免压到右侧分隔线与未来的 AI 文字区。动画每帧整屏重画会盖掉它，
+// 所以只在刚画完一帧后叠一次。
 static void drawEmojiIpOverlay() {
   if (WiFi.status() != WL_CONNECTED) return;
   if (telemetry.hasClient()) return;
-  lcd.drawTextCentered(WiFi.localIP().toString().c_str(), lcd.height() - 8, 1, TFT_DARKGREY);
+  lcd.drawTextAt(WiFi.localIP().toString().c_str(), ANIM_DIVIDER_X / 2,
+                 lcd.height() - 8, 1, TFT_DARKGREY, 1);
 }
 
 // 动画推进：上传文件时暂停（此时板端要全力收发 + 写 SD，

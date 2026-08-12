@@ -46,7 +46,7 @@ private:
   PNG      png;                    // PNGdec 解码器
   uint8_t* pngBuf = nullptr;       // 整帧 PNG 文件缓存(PSRAM)
   int16_t  drawX = 0, drawY = 0;   // 当前帧在屏幕上的绘制起点
-  int16_t  lastW = 0, lastH = 0;   // 上一帧的尺寸（判断是否需清屏）
+  int16_t  targetW = 0, targetH = 0; // 当前帧缩放后的目标尺寸（在左边面板内）
 
   uint8_t  themeR = 255, themeG = 255, themeB = 255;   // 主题色 RGB
   uint32_t themeSumR = 0, themeSumG = 0, themeSumB = 0;  // 主题色统计累加器
@@ -62,6 +62,7 @@ private:
 
   void loadManifest(Animation& anim);   // 解析 manifest.txt
   bool drawFrame(const Animation& anim, int idx); // 解码并绘制一帧
+  void drawStaticLayout();              // 整屏背景 + 左右分隔线（右侧 AI 区留空）
   void switchTo(int idx);               // 切换到某个动画
 };
 

@@ -19,6 +19,7 @@
 #include <QButtonGroup>
 #include <QAbstractButton>
 #include <QSignalBlocker>
+#include <QSlider>
 #include <QListWidget>
 #include <QFrame>
 #include <QFileDialog>
@@ -29,6 +30,13 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QCoreApplication>
+
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent)
@@ -98,6 +106,14 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_modeGroup, QOverload<QAbstractButton*>::of(&QButtonGroup::buttonClicked),
             this, [this](QAbstractButton* btn) { onModeClicked(m_modeGroup->id(btn)); });
 
+    // 控制页：背光亮度滑块（拖动实时显示数值，松手才发给板子）
+    connect(m_brightnessSlider, &QSlider::valueChanged, this, [this](int v) {
+        const int pct = (v * 100 + 127) / 255;
+        m_brightnessLabel->setText(QStringLiteral("亮度: %1 (%2%)").arg(v).arg(pct));
+    });
+    connect(m_brightnessSlider, &QSlider::sliderReleased, this,
+            [this]() { onBrightnessChanged(m_brightnessSlider->value()); });
+
     // 控制页：状态/日志刷新频率（未连接时改也能保存，连接时生效）
     connect(m_logFreqCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, [this]() {
@@ -113,6 +129,7 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_animList, &QListWidget::currentRowChanged,  this, &MainWindow::onAnimSelected);
     connect(m_refreshBtn, &QPushButton::clicked, this, &MainWindow::onRefreshAnims);
     connect(m_uploadBtn,  &QPushButton::clicked, this, &MainWindow::onUploadAnim);
+    connect(m_renameBtn,  &QPushButton::clicked, this, &MainWindow::onRenameAnim);
     connect(m_deleteBtn,  &QPushButton::clicked, this, &MainWindow::onDeleteAnim);
 
     // 运行时长本地走秒（两次状态之间也连续走动）
@@ -272,6 +289,24 @@ QWidget* MainWindow::buildControlPage() {
     modeLay->addWidget(m_modeEmoji);
     modeLay->addWidget(m_modeClock);
 
+    // ---- 背光亮度（调低可减少背光电流与整板发热）----
+    QGroupBox* brightBox = new QGroupBox("背光亮度（调低可减少发热）", page);
+    QVBoxLayout* brightLay = new QVBoxLayout(brightBox);
+    QHBoxLayout* brightRow = new QHBoxLayout;
+    m_brightnessSlider = new QSlider(Qt::Horizontal, brightBox);
+    m_brightnessSlider->setRange(0, 255);
+    m_brightnessSlider->setValue(120);   // 与板端 config.h 的 LCD_BRIGHTNESS 默认一致
+    m_brightnessSlider->setTickPosition(QSlider::TicksBelow);
+    m_brightnessSlider->setTickInterval(51);
+    brightRow->addWidget(new QLabel("0", brightBox));
+    brightRow->addWidget(m_brightnessSlider, 1);
+    brightRow->addWidget(new QLabel("255", brightBox));
+    brightLay->addLayout(brightRow);
+    m_brightnessLabel = new QLabel(QStringLiteral("亮度: %1 (%2%)")
+                                       .arg(120).arg((120 * 100 + 127) / 255), brightBox);
+    brightLay->addWidget(m_brightnessLabel);
+    brightBox->setMaximumWidth(600);
+
     // ---- 状态/日志刷新频率 ----
     QGroupBox* freqBox = new QGroupBox("状态/日志刷新频率", page);
     QHBoxLayout* freqLay = new QHBoxLayout(freqBox);
@@ -294,6 +329,7 @@ QWidget* MainWindow::buildControlPage() {
 
     v->addWidget(ledBox);
     v->addWidget(modeBox);
+    v->addWidget(brightBox);
     v->addWidget(freqBox);
     v->addWidget(m_ctrlStatus);
     v->addStretch(1);
@@ -317,12 +353,15 @@ QWidget* MainWindow::buildGifPage() {
     QHBoxLayout* btns = new QHBoxLayout;
     m_refreshBtn = new QPushButton("刷新列表", left);
     m_uploadBtn  = new QPushButton("上传 GIF", left);
+    m_renameBtn  = new QPushButton("重命名", left);
     m_deleteBtn  = new QPushButton("删除选中", left);
     m_refreshBtn->setEnabled(false);
     m_uploadBtn->setEnabled(false);
+    m_renameBtn->setEnabled(false);
     m_deleteBtn->setEnabled(false);
     btns->addWidget(m_refreshBtn);
     btns->addWidget(m_uploadBtn);
+    btns->addWidget(m_renameBtn);
     btns->addWidget(m_deleteBtn);
     lv->addLayout(btns);
 
@@ -384,6 +423,7 @@ void MainWindow::onClientConnected() {
     // 表情包管理页：启用按钮并拉取动画列表
     m_refreshBtn->setEnabled(true);
     m_uploadBtn->setEnabled(true);
+    m_renameBtn->setEnabled(true);
     m_deleteBtn->setEnabled(true);
     m_animStatus->setText("已连接，正在获取动画列表...");
     m_client->requestAnimList();
@@ -404,6 +444,7 @@ void MainWindow::onClientDisconnected() {
     // 表情包管理页恢复默认
     m_refreshBtn->setEnabled(false);
     m_uploadBtn->setEnabled(false);
+    m_renameBtn->setEnabled(false);
     m_deleteBtn->setEnabled(false);
     m_animList->clear();
     m_previewLabel->setText("未连接");
@@ -423,6 +464,9 @@ void MainWindow::onClientDisconnected() {
     m_sdStateLabel->setText("--");  m_sdBar->setValue(0);  m_sdLabel->setText("--");
     m_netStateLabel->setText("--"); m_rssiLabel->setText("--");
     m_upLabel->setText("--");       m_downLabel->setText("--");
+    m_brightnessSlider->setValue(120);
+    m_brightnessLabel->setText(QStringLiteral("亮度: %1 (%2%)")
+                                   .arg(120).arg((120 * 100 + 127) / 255));
     m_uptimeMs = -1;
 }
 
@@ -503,6 +547,11 @@ void MainWindow::onStatusReceived(const StatusData& s) {
     if      (s.mode == "emoji") m_modeEmoji->setChecked(true);
     else if (s.mode == "clock") m_modeClock->setChecked(true);
     else                         m_modeAuto->setChecked(true);
+
+    // 同步控制页亮度滑块为板端实际亮度；
+    // 正在拖滑块时跳过，避免 3 秒轮询把滑块拽回去（松手后以用户设置值为准）
+    if (!m_brightnessSlider->isSliderDown())
+        m_brightnessSlider->setValue(qBound(0, s.brightness, 255));
 }
 
 // 控制页：用户点了灯效单选 → 发给板子
@@ -527,6 +576,15 @@ void MainWindow::onModeClicked(int id) {
     m_client->setDisplayMode(QString::fromLatin1(modes[id]));
 }
 
+// 控制页：亮度滑块松手 → 发给板子（拖动过程不发送，只在松手时发一次）
+void MainWindow::onBrightnessChanged(int value) {
+    if (!m_client->isConnected()) {
+        onLog(QStringLiteral("[控制] 未连接，无法设置亮度"));
+        return;
+    }
+    m_client->setBrightness(qBound(0, value, 255));
+}
+
 // 板子确认了控制指令
 void MainWindow::onCommandAcked(const QString& cmd, bool ok) {
     // 删除动画：成功则刷新列表
@@ -536,6 +594,16 @@ void MainWindow::onCommandAcked(const QString& cmd, bool ok) {
             m_client->requestAnimList();
         } else {
             m_animStatus->setText("删除失败：名称不存在或非法");
+        }
+        return;
+    }
+    // 重命名动画：成功则刷新列表（并选中新名称）
+    if (cmd == "rename_anim") {
+        if (ok) {
+            m_animStatus->setText("重命名成功");
+            m_client->requestAnimList();
+        } else {
+            m_animStatus->setText("重命名失败：名称非法、源不存在或新名称已存在");
         }
         return;
     }
@@ -550,8 +618,9 @@ void MainWindow::onCommandAcked(const QString& cmd, bool ok) {
         return;
     }
 
-    const QString name = cmd == "set_mode" ? "显示模式"
-                       : cmd == "set_led"  ? "灯效" : cmd;
+    const QString name = cmd == "set_mode"      ? "显示模式"
+                       : cmd == "set_led"       ? "灯效"
+                       : cmd == "set_brightness" ? "背光亮度" : cmd;
     if (ok) {
         m_ctrlStatus->setText(QStringLiteral("✓ %1 已应用到板子").arg(name));
         m_ctrlStatus->setStyleSheet(QStringLiteral("color:#2ecc71;"));
@@ -605,6 +674,37 @@ void MainWindow::onDeleteAnim() {
     m_animStatus->setText(QStringLiteral("正在删除 %1 ...").arg(name));
 }
 
+void MainWindow::onRenameAnim() {
+    QListWidgetItem* it = m_animList->currentItem();
+    if (!it) {
+        m_animStatus->setText("请先在列表中选择要重命名的动画");
+        return;
+    }
+    const QString oldName = it->text();
+    const QString rawName = QInputDialog::getText(this, "重命名动画",
+                                                  QStringLiteral("板端文件夹名（/gifs/<名称>），当前：%1")
+                                                      .arg(oldName),
+                                                  QLineEdit::Normal, oldName);
+    if (rawName.isEmpty() || rawName == oldName) return;
+    // 与板端校验一致：允许中文等 UTF-8 名称和空格，
+    // 只去掉路径分隔符 / FAT 非法字符 / 控制字符
+    QString name;
+    for (const QChar& c : rawName) {
+        const ushort u = c.unicode();
+        if (u < 0x20 || c == '/' || c == '\\' || c == ':' || c == '*' ||
+            c == '?' || c == '"' || c == '<' || c == '>' || c == '|')
+            continue;
+        name += c;
+    }
+    if (name.trimmed().isEmpty()) {
+        m_animStatus->setText("名称不合法（不能为空/仅空白）");
+        return;
+    }
+    m_pendingSelect = name;                    // 刷新列表后自动选中新名称
+    m_animStatus->setText(QStringLiteral("正在重命名 %1 → %2 ...").arg(oldName, name));
+    m_client->renameAnimation(oldName, name);
+}
+
 void MainWindow::onUploadAnim() {
     if (!m_client->isConnected()) {
         m_animStatus->setText("未连接：先连接板子再上传");
@@ -644,6 +744,11 @@ void MainWindow::onUploadAnim() {
     }
     m_proc = new QProcess(this);
     m_proc->setProcessChannelMode(QProcess::SeparateChannels);
+#ifdef Q_OS_WIN
+    // 隐藏 run.bat 的控制台黑窗（GUI 程序启动 .bat 默认会弹 cmd 窗口）
+    m_proc->setCreateProcessArgumentsModifier(
+        [](QProcess::CreateProcessArguments* args) { args->flags |= CREATE_NO_WINDOW; });
+#endif
     connect(m_proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
             this, &MainWindow::onProcessFinished);
     m_proc->start(toolsDir() + "/run.bat", QStringList() << gif << outDir);
@@ -715,6 +820,7 @@ void MainWindow::setControlEnabled(bool en) {
     m_modeAuto->setEnabled(en);
     m_modeEmoji->setEnabled(en);
     m_modeClock->setEnabled(en);
+    m_brightnessSlider->setEnabled(en);
 }
 
 // ---------------------------------------------------------------

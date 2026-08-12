@@ -78,7 +78,8 @@ void settingsInit() {
   File f = SD.open(CONFIG_PATH, FILE_READ);
   if (!f) {
     // 没有配置文件：创建一个新的，填默认参数
-    writeConfig(String("{\"mode\":\"auto\",\"led\":\"default\"}"));
+    writeConfig(String("{\"mode\":\"auto\",\"led\":\"default\",\"brightness\":") +
+                String(LCD_BRIGHTNESS) + "}");
     Serial.println("[Settings] 未找到配置文件，已创建默认 /config.json");
     return;   // appControl 默认值本就是 auto/default，无需再改
   }
@@ -109,14 +110,28 @@ void settingsInit() {
     settingsSave();
   }
 
-  Serial.printf("[Settings] 已加载配置: mode=%s, led=%s\n",
-                modeToStr(appControl.mode), ledToStr(appControl.ledStyle));
+  // ---- 背光亮度（旧配置无该字段则回退默认）----
+  String br = jsonValue(content, "brightness");
+  int v = br.toInt();
+  if (br.length() && v >= 0 && v <= 255) {
+    appControl.brightness = (uint8_t)v;
+  } else {
+    Serial.println("[Settings] 配置里 brightness 非法/缺失，回退默认");
+    appControl.brightness = LCD_BRIGHTNESS;
+    settingsSave();
+  }
+
+  Serial.printf("[Settings] 已加载配置: mode=%s, led=%s, brightness=%u\n",
+                modeToStr(appControl.mode), ledToStr(appControl.ledStyle),
+                appControl.brightness);
 }
 
 // ---------------------------------------------------------------------------
-// 保存：上位机通过 set_mode / set_led 修改参数后调用，写回配置文件
+// 保存：上位机通过 set_mode / set_led / set_brightness 修改参数后调用，写回配置文件
 // ---------------------------------------------------------------------------
 void settingsSave() {
-  writeConfig(String("{\"mode\":\"") + modeToStr(appControl.mode) +
-              "\",\"led\":\"" + ledToStr(appControl.ledStyle) + "\"}");
+  String j = String("{\"mode\":\"") + modeToStr(appControl.mode) +
+             "\",\"led\":\"" + ledToStr(appControl.ledStyle) +
+             "\",\"brightness\":" + String(appControl.brightness) + "}";
+  writeConfig(j);
 }

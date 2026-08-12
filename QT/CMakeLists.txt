@@ -36,9 +36,10 @@ add_custom_command(TARGET Esp32TelemetryPanel POST_BUILD
     COMMENT "Copying tools/ (gif_prepare.py) to build dir"
 )
 
-# Windows 可执行文件图标（资源管理器 / 任务栏 / Alt-Tab 显示的图标）
+# Windows：GUI 子系统（无黑框控制台）+ 可执行文件图标
 if(WIN32)
     set_target_properties(Esp32TelemetryPanel PROPERTIES
+        WIN32_EXECUTABLE TRUE            # GUI 子系统：启动不弹 cmd 黑窗，关窗即正常退出
         RC_ICONS "${CMAKE_CURRENT_SOURCE_DIR}/app.ico"
     )
 endif()

@@ -22,9 +22,9 @@ int AnimationManager::pngDrawCallback(PNGDRAW* pDraw) {
   if (pDraw->iWidth <= 0 || pDraw->iWidth > PNG_LINE_MAX) return 1;  // 防越界，继续下一行
   static uint16_t line[PNG_LINE_MAX];
   animMgr.png.getLineAsRGB565(pDraw, line, PNG_565_ORDER, FRAME_BG_RGB24);
-  lcd.pushLine(animMgr.drawX, animMgr.drawY + pDraw->y, pDraw->iWidth, line);
 
   // 主题色提取：累加“非背景”(亮度足够)像素，跳过透明合成的黑色背景
+  // （在原始分辨率上统计，缩放不影响取色）
   for (int x = 0; x < pDraw->iWidth; x++) {
     uint16_t p = line[x];
     uint8_t r = (p >> 11) & 0x1F; r = (r << 3) | (r >> 2);
@@ -37,6 +37,22 @@ int AnimationManager::pngDrawCallback(PNGDRAW* pDraw) {
       animMgr.themeCount++;
     }
   }
+
+  // 水平缩放：源行 → 目标行（最近邻采样，缩小放进左边面板）
+  static uint16_t out[PNG_LINE_MAX];
+  int16_t srcW = pDraw->iWidth;
+  for (int tx = 0; tx < animMgr.targetW; tx++) {
+    int sx = (int)((int32_t)tx * srcW / animMgr.targetW);
+    if (sx >= srcW) sx = srcW - 1;
+    out[tx] = line[sx];
+  }
+  // 垂直缩放：源行 y → 目标行（最近邻）
+  // 注意：PNGDRAW 结构体没有 iHeight（只有 y/iWidth/iPitch/iPixelType），
+  // 图片高度要从正在解码的 png 对象取。
+  int16_t tgtY = animMgr.drawY +
+                 (int)((int32_t)pDraw->y * animMgr.targetH / animMgr.png.getHeight());
+  lcd.pushLine(animMgr.drawX, tgtY, animMgr.targetW, out);
+
   if ((pDraw->y & 0x0F) == 0) yield();   // 每 16 行喂一次看门狗，防大图解码触发重启
   return 1;   // PNGdec 1.1.x：返回非 0 表示继续解码下一行
 }
@@ -208,29 +224,28 @@ bool AnimationManager::drawFrame(const Animation& anim, int idx) {
   themeSumR = themeSumG = themeSumB = 0;   // 本帧主题色统计清零
   themeCount = 0;
 
-  // 居中放置（不同尺寸帧都能自适应）；超出屏幕时钳到 0 避免负坐标
-  // 注意：必须用 lcd.width()/lcd.height()（旋转后的实际尺寸），
-  // 不能用 config.h 里的 LCD_WIDTH/LCD_HEIGHT（竖屏 172x320），
-  // 否则横屏(320x172)下帧会画偏、清屏也只清一半（开机 logo 残留的根因）。
-  int16_t sw = lcd.width();
-  int16_t sh = lcd.height();
-  drawX = (sw - png.getWidth()) / 2;
-  if (drawX < 0) drawX = 0;
-  drawY = (sh - png.getHeight()) / 2;
-  if (drawY < 0) drawY = 0;
+  // 缩小放进屏幕左边的面板（保持宽高比；本身比面板小的不放大）
+  int16_t srcW = png.getWidth();
+  int16_t srcH = png.getHeight();
+  float scale = (float)ANIM_PANEL_W / srcW;
+  float scaleY = (float)ANIM_PANEL_H / srcH;
+  if (scaleY < scale) scale = scaleY;
+  if (scale > 1.0f) scale = 1.0f;
+  targetW = (int16_t)(srcW * scale);
+  targetH = (int16_t)(srcH * scale);
+  if (targetW < 1) targetW = 1;
+  if (targetH < 1) targetH = 1;
+  drawX = ANIM_PANEL_X + (ANIM_PANEL_W - targetW) / 2;
+  drawY = ANIM_PANEL_Y + (ANIM_PANEL_H - targetH) / 2;
 
-  int16_t pngW = png.getWidth();
-  int16_t pngH = png.getHeight();
-
-  // 关键：不要每帧清屏！否则每帧都会先黑屏再重画（频闪主因）。
-  // 每行像素都是全宽覆盖（透明像素已合成黑色），直接覆盖绘制即可；
-  // 只有帧尺寸/位置变化时（换动画、或帧大小不同）才清一次屏。
+  // 布局：表情包在左边，右侧用竖线隔出 AI 文字区（暂留空）。
+  // 帧尺寸变化（换动画等）→ 整屏清一次；每帧只清左边动画区，
+  // 右边 AI 区/分隔线不动 → 不会每帧整屏闪烁。
   lcd.startWrite();
-  if (pngW != lastW || pngH != lastH) {
-    lcd.fillRect(0, 0, sw, sh, FRAME_BG_RGB565);
-    lastW = pngW;
-    lastH = pngH;
-  }
+  // 关键：这里不要清屏！每帧缩放后的画面恰好完整覆盖整个目标矩形(targetW×targetH)，
+  // 逐行直接覆盖旧帧即可；面板四周留白和右侧分隔线由 drawStaticLayout() 画好并保持。
+  // 若每帧先清屏再重画，会“黑屏→闪一下”的频闪（README 里明确警告过这个坑）。
+  // 换动画/首次播放时，switchTo()/update() 已先调用 drawStaticLayout() 整屏清过。
   uint32_t t0 = millis();
   while (png.decode(NULL, 0)) {
     // 每行经 pngDrawCallback 直接推到屏幕，同时累加主题色
@@ -252,6 +267,15 @@ bool AnimationManager::drawFrame(const Animation& anim, int idx) {
 }
 
 // ---------------------------------------------------------------------------
+// 画静态布局：整屏背景 + 左右分隔线。
+// 右侧为预留的 AI 文字区（当前留空）；切动画/首次播放时调用一次
+// ---------------------------------------------------------------------------
+void AnimationManager::drawStaticLayout() {
+  lcd.fillRect(0, 0, lcd.width(), lcd.height(), FRAME_BG_RGB565);
+  lcd.drawVLine(ANIM_DIVIDER_X, 0, lcd.height(), DIVIDER_COLOR);
+}
+
+// ---------------------------------------------------------------------------
 // 切换到某个动画：立即显示第一帧
 // ---------------------------------------------------------------------------
 void AnimationManager::switchTo(int idx) {
@@ -264,9 +288,8 @@ void AnimationManager::switchTo(int idx) {
   Animation& anim = anims[curAnimIdx];
   if (!anim.loaded) loadManifest(anim);
 
-  // 切动画时先整屏清成背景色，避免不同尺寸帧留下残影
-  // 用旋转后的实际屏幕尺寸，保证横屏时整屏都被清掉
-  lcd.fillRect(0, 0, lcd.width(), lcd.height(), FRAME_BG_RGB565);
+  // 切动画时重画静态布局：整屏清背景 + 分隔线（避免残影、补上右侧 AI 区留白）
+  drawStaticLayout();
   if (anim.frameCount > 0) drawFrame(anim, 0);
 
   lastFrameTime = millis();
@@ -288,9 +311,9 @@ void AnimationManager::update() {
 
   uint32_t now = millis();
 
-  // 首次播放（begin 只扫描没画图）：先清屏（清掉开机 logo）再显示第一帧
+  // 首次播放（begin 只扫描没画图）：先画静态布局（清掉开机 logo + 分隔线）再显示第一帧
   if (lastFrameTime == 0) {
-    lcd.fillRect(0, 0, lcd.width(), lcd.height(), FRAME_BG_RGB565);
+    drawStaticLayout();
     drawFrame(anim, 0);
     lastFrameTime = now;
     return;

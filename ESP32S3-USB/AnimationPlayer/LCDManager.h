@@ -8,12 +8,16 @@
 class LCDManager {
 public:
   void begin();                                  // 初始化 TFT + 背光
+  void setBrightness(uint8_t level);             // 背光亮度 0~255，立即生效
+  uint8_t brightness() const { return _brightness; }
+
   int16_t width()  { return tft.width(); }       // 跟随旋转：横屏=320
   int16_t height() { return tft.height(); }      // 跟随旋转：横屏=172
 
   void startWrite();                             // 开始批量写入
   void endWrite();                               // 结束批量写入
   void fillRect(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t color);
+  void drawVLine(int32_t x, int32_t y, int32_t h, uint16_t color);  // 竖线（表情包/右侧 AI 区分隔线用）
   void fillCircle(int32_t x, int32_t y, int32_t r, uint16_t color);       // 实心圆（掉线红点用）
   void fillScreen(uint16_t color);               // 整屏填充
   void pushLine(int32_t x, int32_t y, int32_t w, uint16_t* data);        // 推一行 RGB565
@@ -27,6 +31,7 @@ public:
 
 private:
   TFT_eSPI tft;
+  uint8_t  _brightness = LCD_BRIGHTNESS;         // 当前背光亮度(0~255)
 };
 
 // 全局实例（在 LCDManager.cpp 中定义）

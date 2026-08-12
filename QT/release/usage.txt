@@ -1,0 +1,37 @@
+Esp32TelemetryPanel - ESP32-S3 遥测面板（Qt 上位机）
+====================================================
+
+一、功能
+  通过 TCP + JSON 连接 ESP32-S3 板子，每秒刷新：
+  - 板子基本状态（芯片/主频/固件版本/运行时长/显示模式/灯效/IP）
+  - 内存使用（内部堆 + PSRAM）
+  - SD 卡存储
+  - 网络（上/下行速率、信号强度）
+  - 控制：显示模式（自动/表情包/时钟）、背板 RGB 灯效
+  - 表情包管理：列出/预览/删除/重命名板端动画，上传 GIF（自动裁剪缩放生成帧序列）
+
+二、使用步骤
+  1. 先给板子烧录固件（固件需包含 TelemetryServer 与 AppControl），
+     板子连上 WiFi 热点后，串口日志会打印：
+       [Telemetry] TCP 遥测服务已启动, 端口=9999
+       [Clock] 已连接 xxx, IP=192.168.137.x
+  2. 双击运行本目录的 Esp32TelemetryPanel.exe
+     （纯 GUI 程序，无黑框 cmd 窗口；关闭窗口即正常退出）
+  3. 填板子 IP（Windows 热点下第一块板子一般是 192.168.137.2）和端口 9999，点 连接
+  4. 连接成功后面板每秒自动刷新；下方日志区可看到往返的 JSON
+
+三、上传 GIF 依赖（表情包管理页才需要）
+  - Python 3（安装时务必勾选 Add Python to PATH）
+  - Pillow、numpy：  pip install pillow numpy
+  - 板端工具在 tools\ 目录（gif_prepare.py + run.bat），已随程序一起打包
+
+四、本文件夹内容
+  Esp32TelemetryPanel.exe  主程序（GUI，无控制台黑窗）
+  *.dll + platforms\ 等    Qt 运行库（已用 windeployqt 收集，无需另装 Qt）
+  tools\                   GIF 处理工具（gif_prepare.py / run.bat）
+  usage.txt                本说明
+
+五、重新打包
+  源码在 QT\ 目录，双击运行 pack_release.bat 会自动：
+  构建 Release → windeployqt 收集运行库 → 组装到 release\ → 生成 zip
+  （tools\ 里的 GIF 工具也会一起复制进 release\tools\）

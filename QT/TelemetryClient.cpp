@@ -86,6 +86,10 @@ void TelemetryClient::setLedStyle(const QString& style) {
     sendLine(QStringLiteral("{\"cmd\":\"set_led\",\"style\":\"%1\"}").arg(style));
 }
 
+void TelemetryClient::setBrightness(int level) {
+    sendLine(QStringLiteral("{\"cmd\":\"set_brightness\",\"level\":%1}").arg(level));
+}
+
 // ---------------------------------------------------------------
 // 表情包管理
 // ---------------------------------------------------------------
@@ -95,6 +99,11 @@ void TelemetryClient::requestAnimList() {
 
 void TelemetryClient::deleteAnimation(const QString& name) {
     sendLine(QStringLiteral("{\"cmd\":\"del_anim\",\"name\":\"%1\"}").arg(name));
+}
+
+void TelemetryClient::renameAnimation(const QString& oldName, const QString& newName) {
+    sendLine(QStringLiteral("{\"cmd\":\"rename_anim\",\"old\":\"%1\",\"new\":\"%2\"}")
+                 .arg(oldName, newName));
 }
 
 void TelemetryClient::fetchFile(const QString& path) {
@@ -325,6 +334,7 @@ void TelemetryClient::handleIncoming(const QByteArray& data) {
     s.fw       = b.value(QStringLiteral("fw")).toString();
     s.mode     = b.value(QStringLiteral("mode")).toString();
     s.ledStyle = b.value(QStringLiteral("led")).toString();
+    s.brightness = b.value(QStringLiteral("brightness")).toInt();
     s.uptimeMs = static_cast<quint64>(b.value(QStringLiteral("uptime_ms")).toDouble());
     s.localIp  = b.value(QStringLiteral("local_ip")).toString();
 

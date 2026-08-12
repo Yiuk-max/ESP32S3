@@ -29,6 +29,9 @@ cmake --build .
    确保板子已连上电脑热点（串口日志会打印 `[Telemetry] TCP 遥测服务已启动, 端口=9999`）。
 2. 从串口日志里看板子 IP（`[Clock] 已连接 -YIUK-, IP=192.168.137.x`）。
 3. 上位机填 **板子 IP**（Windows 热点下第一块板子一般是 `192.168.137.2`）和端口 **9999**，点 `连接`。
+
+   > 程序是 **GUI 子系统**：启动没有黑框 cmd 控制台，关闭窗口即正常退出。
+   > 上传 GIF 时调用 `tools/run.bat` 的 cmd 窗口也会被隐藏（`CREATE_NO_WINDOW`）。
 4. 连接成功后面板每秒自动刷新；下方日志区可看到往返的 JSON。
 5. 切到 **控制** 页面，可点选：
    - **背板 RGB 灯**：默认（跟随播放画面主题色）/ 彩虹渐变 / 白色渐变（呼吸）/ 关闭
@@ -43,6 +46,19 @@ cmake --build .
 
    > 上传依赖 Python 3 + Pillow + numpy，安装时务必勾选 *Add Python to PATH*。
    > 编译后 `tools/`（含 `gif_prepare.py` 与 `run.bat`）会自动复制到可执行文件旁。
+
+## 打包 / 发布（生成免安装 release）
+
+双击运行 `pack_release.bat`，自动完成全部打包流程：
+
+1. 自动定位 Qt / MinGW / CMake（找不到时编辑脚本顶部 `QT_PREFIX_OVERRIDE` / `MINGW_BIN_OVERRIDE` / `CMAKE_BIN_OVERRIDE` 手动指定）；
+2. 以 **Release** 模式构建（独立于 Qt Creator 的 Debug 构建目录，互不干扰）；
+3. 用 `windeployqt` 收集 Qt 运行库（DLL + `platforms/` 等插件 + MinGW 编译器运行时）；
+4. 组装到 `release\`：exe + 运行库 + `tools\`（GIF 工具）+ `usage.txt`；
+5. 生成 `release\Esp32TelemetryPanel_v<版本号>.zip`，解压即用（目标机器无需装 Qt）。
+
+> 每次打包会清空 `release\` 重建，避免残留旧文件；
+> 版本号自动从 `CMakeLists.txt` 的 `project(... VERSION 1.0.0)` 读取。
 
 ## 通信协议（JSON，按行分隔）
 
@@ -111,9 +127,13 @@ cmake --build .
 
 ```
 QT/
-├── CMakeLists.txt          ← Qt Creator 打开这个
+├── CMakeLists.txt          ← Qt Creator 打开这个（GUI 子系统 + 图标）
 ├── main.cpp                ← 程序入口
 ├── MainWindow.h/.cpp       ← 面板 UI（监控页 + 控制页）+ 显示逻辑
 ├── TelemetryClient.h/.cpp  ← TCP 客户端 + JSON 协议
+├── tools/                  ← GIF 处理工具（gif_prepare.py + run.bat，构建后自动复制）
+├── usage.txt               ← 随 release 发布的用户说明
+├── pack_release.bat        ← 一键构建 + 打包免安装 release
+├── release/                ← 打包输出（运行 pack_release.bat 自动生成）
 └── README.md
 ```

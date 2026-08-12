@@ -31,6 +31,7 @@ private:
   void _startPutFile(const String& path, uint32_t size);  // put_file_start → 随后收裸字节
   void _sendFile(const String& path);            // get_file → 先回 file 头再发裸字节
   void _deleteAnim(const String& name);          // del_anim
+  void _renameAnim(const String& oldName, const String& newName);  // rename_anim
 
   uint16_t   _port = 9999;
   WiFiServer _server;

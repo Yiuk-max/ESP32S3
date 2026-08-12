@@ -3,6 +3,7 @@
 #pragma once
 
 #include <Arduino.h>
+#include "config.h"
 
 // 主显示模式
 enum AppMode : uint8_t {
@@ -22,6 +23,7 @@ enum LedStyle : uint8_t {
 struct AppControl {
   AppMode  mode        = APP_AUTO;     // 当前显示模式
   LedStyle ledStyle    = LED_DEFAULT;  // 当前灯效
+  uint8_t  brightness  = LCD_BRIGHTNESS; // 背光亮度 0~255（默认取 config.h，上位机可调）
   bool     modeChanged = false;        // 上位机改了模式（主循环消费后复位）
   bool     ledChanged  = false;        // 上位机改了灯效（主循环消费后复位）
 };

@@ -7,14 +7,28 @@
 LCDManager lcd;   // 全局实例定义
 
 void LCDManager::begin() {
-  // 背光必须拉高，否则黑屏（板子手册明确要求）
-  pinMode(TFT_BL_PIN, OUTPUT);
-  digitalWrite(TFT_BL_PIN, HIGH);
-
+  // 必须先 init 屏幕，再配置背光 PWM！
+  // TFT_eSPI 的 init() 发现 User_Setup 里定义了 TFT_BL=48、TFT_BACKLIGHT_ON=HIGH 时，
+  // 会执行 pinMode(48, OUTPUT); digitalWrite(48, HIGH)，把背光强制拉到 100%，
+  // 同时覆盖之前 ledcAttach 建立的 PWM 引脚路由 —— 这就是之前调亮度没反应的原因。
   tft.init();
   // 屏幕方向由 config.h 的 LCD_ROTATION 控制（1 = 横屏 320x172）
   tft.setRotation(LCD_ROTATION);
   tft.fillScreen(TFT_BLACK);
+
+  // 最后接管背光：ledcAttach 重新把 LEDC 信号路由到 GPIO48，
+  // 之后的 ledcWrite 才能真正控制亮度（0~255）。
+  ledcAttach(TFT_BL_PIN, LCD_BL_FREQ_HZ, LCD_BL_RES_BITS);
+  setBrightness(_brightness);   // 应用 config.h 的 LCD_BRIGHTNESS 默认亮度
+}
+
+// 0~255 → duty 0~(2^RES-1)。0 会熄灭背光（黑屏），255 = 等效原来 digitalWrite(HIGH)
+void LCDManager::setBrightness(uint8_t level) {
+  _brightness = level;
+  uint32_t maxDuty = (1u << LCD_BL_RES_BITS) - 1;
+  uint32_t duty = (uint32_t)level * maxDuty / 255u;
+  ledcWrite(TFT_BL_PIN, duty);
+  Serial.printf("[LCD] 背光亮度=%u/255 (duty=%u/%u)\n", level, duty, maxDuty);
 }
 
 void LCDManager::startWrite() {
@@ -27,6 +41,10 @@ void LCDManager::endWrite() {
 
 void LCDManager::fillRect(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t color) {
   tft.fillRect(x, y, w, h, color);
+}
+
+void LCDManager::drawVLine(int32_t x, int32_t y, int32_t h, uint16_t color) {
+  tft.drawFastVLine(x, y, h, color);
 }
 
 void LCDManager::fillScreen(uint16_t color) {

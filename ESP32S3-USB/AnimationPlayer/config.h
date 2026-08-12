@@ -4,7 +4,18 @@
 // ===================== LCD =====================
 #define LCD_WIDTH     172
 #define LCD_HEIGHT    320
-#define TFT_BL_PIN    48     // 背光 GPIO（上电必须拉高）
+#define TFT_BL_PIN    48     // 背光 GPIO（上电必须开启，否则黑屏）
+
+// 背光亮度（0~255，255=最亮）。
+// 原来背光是 digitalWrite(HIGH) 恒 100% 全亮，满电流是显示发热的主要来源；
+// 改成 LEDC PWM 调光后，调低亮度能明显降低背光电流与整板温升。
+// 120 ≈ 47%，室内白天够亮；觉得暗调大，想更凉调小。
+#define LCD_BRIGHTNESS 120
+
+// 背光 PWM（LEDC）参数（Arduino core 3.x 的 LEDC 直接按 GPIO 引脚操作，无需指定通道）：
+//   5kHz 无频闪、无电感啸叫；8bit 分辨率平滑。
+#define LCD_BL_FREQ_HZ  5000   // PWM 频率(Hz)
+#define LCD_BL_RES_BITS 8      // 分辨率位数 → duty 0~255
 
 // 屏幕旋转：0=竖屏(172x320)  1=横屏(320x172)  2=竖屏倒置  3=横屏倒置(180°)
 #define LCD_ROTATION  3
@@ -38,6 +49,16 @@
 //   0 = 小端 (PNG_RGB565_LITTLE_ENDIAN)
 // 若画面颜色错乱（红蓝颠倒等），把它改成另一个值
 #define PNG_RGB565_BIG_ENDIAN_PREF 1
+
+// ===================== 表情包画面布局（横屏 320x172） =====================
+// 表情包缩小后移到屏幕左边，右侧用竖线隔开，预留大片 AI 文字区（AI 暂未实现）。
+// 坐标按横屏(LCD_ROTATION=3)设计：左面板放动画，右边留白。
+#define ANIM_PANEL_X      6      // 表情包区域左边界
+#define ANIM_PANEL_Y      10     // 表情包区域上边界
+#define ANIM_PANEL_W      140    // 表情包区域宽
+#define ANIM_PANEL_H      152    // 表情包区域高
+#define ANIM_DIVIDER_X    152    // 左右分界竖线 x 坐标（右侧 = AI 文字区，当前留空）
+#define DIVIDER_COLOR     0x7BEF // 分隔线颜色（中灰 RGB565）
 
 // ===================== 状态灯(可选) =====================
 // GPIO38 板载 WS2812 RGB LED：

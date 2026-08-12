@@ -20,6 +20,7 @@ struct StatusData {
     QString fw;                   // 固件版本
     QString mode;                 // 显示模式: auto(轮流) / emoji(表情包) / clock(时间)
     QString ledStyle;             // 灯效: default / rainbow / white_fade / off
+    int     brightness = 0;       // 背光亮度 0~255
     quint64 uptimeMs = 0;         // 运行时长 ms
     QString localIp;              // 板子本地 IP
 
@@ -65,11 +66,13 @@ public slots:
     void setAutoRequestInterval(int ms);  // 周期自动请求, 0 = 关闭
     void setDisplayMode(const QString& mode);   // 设置显示模式: auto/emoji/clock
     void setLedStyle(const QString& style);     // 设置灯效: default/rainbow/white_fade/off
+    void setBrightness(int level);              // 设置背光亮度 0~255
 
     // ---- 表情包管理 ----
     void requestAnimList();                        // 列出板端动画
     void uploadAnimation(const QString& name, const QString& dir); // 上传处理好的目录(manifest+frames)
     void deleteAnimation(const QString& name);     // 删除板端动画
+    void renameAnimation(const QString& oldName, const QString& newName); // 重命名板端动画
     void fetchFile(const QString& path);           // 下载板端文件(预览第一帧用)
 
 signals:

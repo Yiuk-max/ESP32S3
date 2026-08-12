@@ -8,6 +8,7 @@
 #include "AppControl.h"
 #include "AnimationManager.h"
 #include "SettingsManager.h"
+#include "LCDManager.h"
 
 TelemetryServer telemetry;   // 全局实例定义
 
@@ -204,6 +205,14 @@ void TelemetryServer::_handleCommand(const String& line) {
     else if (style == "white_fade") { appControl.ledStyle = LED_WHITE_FADE; appControl.ledChanged = true; settingsSave(); _ack("set_led", true); }
     else if (style == "off")   { appControl.ledStyle = LED_OFF;        appControl.ledChanged = true; settingsSave(); _ack("set_led", true); }
     else _ack("set_led", false);
+  } else if (cmd == "set_brightness") {  // 背光亮度 0~255（调低可降发热，立即生效并持久化）
+    int v = _extractParam(line, "level").toInt();
+    if (v < 0)   v = 0;
+    if (v > 255) v = 255;
+    appControl.brightness = (uint8_t)v;
+    lcd.setBrightness(appControl.brightness);
+    settingsSave();
+    _ack("set_brightness", true);
   } else if (cmd == "get_anim_list") {   // 列出板端动画（/gifs 下含 manifest.txt 的目录）
     _listAnims();
   } else if (cmd == "put_file_start") {  // 开始接收一个文件（随后发 size 字节裸数据）
@@ -213,6 +222,8 @@ void TelemetryServer::_handleCommand(const String& line) {
     _sendFile(_extractParam(line, "path"));
   } else if (cmd == "del_anim") {        // 删除一个动画目录
     _deleteAnim(_extractParam(line, "name"));
+  } else if (cmd == "rename_anim") {     // 重命名动画目录（改文件夹名）
+    _renameAnim(_extractParam(line, "old"), _extractParam(line, "new"));
   } else if (cmd == "reload_anims") {    // 重新扫描 /gifs（上传/删除后调用）
     cleanStaleParts();                   // 先清掉残留的半截 .part 文件
     animMgr.begin();
@@ -391,6 +402,42 @@ void TelemetryServer::_deleteAnim(const String& name) {
   _ack("del_anim", true);
 }
 
+// 重命名动画目录：/gifs/<old> → /gifs/<new>（仅同目录内改名，不跨目录）
+// 名称允许中文等 UTF-8 字符（SD 上本来就有中文文件夹名且能正常播放），
+// 只拒绝路径分隔符/FAT 非法字符/控制字符，避免路径穿越或生成坏名字。
+void TelemetryServer::_renameAnim(const String& oldName, const String& newName) {
+  auto validName = [](const String& n) {
+    if (n.length() == 0 || n.length() > 64) return false;   // 按 UTF-8 字节数限制（中文≈3字节/字）
+    if (n == "." || n == "..") return false;
+    if (n.endsWith(".") || n.endsWith(" ")) return false;  // Windows/FAT 尾部规则
+    for (unsigned i = 0; i < n.length(); i++) {
+      char c = n[i];
+      if ((unsigned char)c < 0x20) return false;            // 控制字符
+      if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' ||
+          c == '"' || c == '<' || c == '>' || c == '|') return false;  // FAT 非法字符
+    }
+    return true;
+  };
+  if (!validName(oldName) || !validName(newName)) {
+    _ack("rename_anim", false);
+    return;
+  }
+  String src = String(ANIM_ROOT_DIR) + "/" + oldName;
+  String dst = String(ANIM_ROOT_DIR) + "/" + newName;
+  if (!SD.exists(src) || SD.exists(dst)) {
+    _ack("rename_anim", false);       // 源不存在 / 目标已存在（重名）
+    return;
+  }
+  if (!SD.rename(src.c_str(), dst.c_str())) {
+    Serial.println("[Telemetry] 重命名失败: " + src + " -> " + dst);
+    _ack("rename_anim", false);
+    return;
+  }
+  Serial.println("[Telemetry] 重命名: " + src + " -> " + dst);
+  animMgr.begin();                    // 路径已变，重新扫描
+  _ack("rename_anim", true);
+}
+
 // ---------------------------------------------------------------------------
 // 组装并发送状态 JSON（与上位机 TelemetryClient 的 StatusData 一一对应）
 // ---------------------------------------------------------------------------
@@ -424,7 +471,9 @@ void TelemetryServer::_sendStatus() {
     case LED_OFF:        j += "off";        break;
     default:             j += "default";    break;
   }
-  j += "\",\"uptime_ms\":";
+  j += "\",\"brightness\":";
+  j += String(appControl.brightness);
+  j += ",\"uptime_ms\":";
   j += String((unsigned long)millis());
   j += ",\"local_ip\":\"";
   j += WiFi.localIP().toString();

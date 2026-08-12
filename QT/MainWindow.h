@@ -16,6 +16,7 @@ class QButtonGroup;
 class QTabWidget;
 class QListWidget;
 class QComboBox;
+class QSlider;
 
 // 主面板：连接控制 + 四块状态显示（基本状态 / 内存 / 存储 / 网络）+ 通信日志
 class MainWindow : public QMainWindow {
@@ -32,12 +33,14 @@ private slots:
     void onCommandAcked(const QString& cmd, bool ok);
     void onLedStyleClicked(int id);
     void onModeClicked(int id);
+    void onBrightnessChanged(int value);
 
     // ---- 表情包管理页 ----
     void onAnimListReceived(const QStringList& anims);
     void onAnimSelected(int row);
     void onRefreshAnims();
     void onUploadAnim();
+    void onRenameAnim();
     void onDeleteAnim();
     void onProcessFinished(int exitCode, QProcess::ExitStatus status);
     void onUploadProgress(int done, int total);
@@ -110,6 +113,8 @@ private:
     QRadioButton* m_modeEmoji = nullptr;
     QRadioButton* m_modeClock = nullptr;
     QButtonGroup* m_modeGroup = nullptr;
+    QSlider*      m_brightnessSlider = nullptr; // 背光亮度 0~255
+    QLabel*       m_brightnessLabel = nullptr;  // 亮度数值/百分比提示
     QLabel*       m_ctrlStatus = nullptr;   // 指令应用结果提示
     QComboBox*    m_logFreqCombo = nullptr; // 状态/日志自动刷新频率（控制页）
 
@@ -118,6 +123,7 @@ private:
     QLabel*       m_previewLabel = nullptr; // 预览（第一帧 PNG）
     QPushButton*  m_refreshBtn = nullptr;
     QPushButton*  m_uploadBtn = nullptr;
+    QPushButton*  m_renameBtn = nullptr;
     QPushButton*  m_deleteBtn = nullptr;
     QProgressBar* m_uploadBar = nullptr;    // 上传进度
     QLabel*       m_animStatus = nullptr;   // 处理/上传状态文字
