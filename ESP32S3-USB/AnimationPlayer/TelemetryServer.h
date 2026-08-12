@@ -14,10 +14,18 @@ public:
   void handle();                      // 主循环每轮调用（非阻塞）
   bool hasClient() const { return _client && _client.connected(); }  // 是否有上位机连接（_client 为 mutable，可在 const 里调用）
   // 正在上传：收单个文件(_receiving) 或 上传会话中(文件间隙等待 ack / 最后 reload)。
-  // 主循环据此持续显示“Receiving file...”提示，直到 reload 完成才恢复画面
+  // 主循环据此暂停动画推进，直到 reload 完成才恢复
   bool isUploading() const { return _receiving || _uploadActive; }
+  // 正在执行表情包文件操作（上传/删除/重命名/刷新）：主循环暂停画面绘制
+  bool isBusy() const { return _busy; }
   // 开机至今累计网络流量（字节，收发合计）——时钟屏“网络”负载显示用
   uint64_t trafficBytes() const { return _totalTx + _totalRx; }
+
+  // 全屏文字提示：文件操作开始/结束时调用。
+  // 注意：删除/重命名/刷新是同步操作（单次 handle() 里完成，期间 loop 无法运行），
+  // 所以提示必须在 showBusy() 里就地画上屏幕；主循环只在 isBusy() 时让出 CPU。
+  void showBusy(const char* msg);
+  void hideBusy();
 
 private:
   void _handleCommand(const String& line);
@@ -42,6 +50,8 @@ private:
   // 接收文件（put_file）状态：_receiving=true 时 handle() 只收裸字节写 SD
   bool     _receiving = false;
   bool     _uploadActive = false;  // 上传会话中(首个 put_file_start → 最后 reload 完成)
+  bool     _busy = false;          // 表情包文件操作中（全屏文字提示，完成后自动恢复画面）
+  String   _busyMsg;               // 当前提示文案（英文，LCD 无中文字库）
   uint32_t _uploadLastAct = 0;     // 上传会话最近活动时刻(ms)，异常中断后用于空闲超时清理
   File     _recvFile;
   String   _recvPath;    // 最终文件名（如 /gifs/xx/frames/0000.png）

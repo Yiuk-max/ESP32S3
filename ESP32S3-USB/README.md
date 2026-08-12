@@ -237,6 +237,8 @@ AnimationPlayer/
   `{"cmd":"del_anim","name":"xx"}` 删除动画；
   `{"cmd":"rename_anim","old":"xx","new":"yy"}` 重命名动画（改名后板子自动重扫，无需再 reload）；
   上传/删除后发 `{"cmd":"reload_anims"}` 热重载
+  - 上传/删除/重命名/刷新期间，板子会**全屏文字提示**（UPLOADING/DELETING/RENAMING/UPDATING），
+    完成后自动恢复动画播放；这些操作不再触发重启（SD 遍历统一用 `delay(10)` 真阻塞喂看门狗）
 - 板子 IP：看串口日志 `[Clock] 已连接 -YIUK-, IP=192.168.137.x`（Windows 热点下板子一般是 .2）
 - 端口：`config.h` 的 `TELEMETRY_PORT`（默认 9999）
 - 版本号：`config.h` 的 `FW_VERSION`（上位机“基本状态”显示）

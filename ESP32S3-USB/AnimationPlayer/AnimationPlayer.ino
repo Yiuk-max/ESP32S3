@@ -26,6 +26,13 @@
 #include "AppControl.h"
 #include "SettingsManager.h"
 
+// 覆盖核心默认的 loopTask 栈大小（weak 符号，本强符号优先；默认仅 8KB）。
+// SD 文件操作/重扫可能从 TCP 命令链深处调用（loop→handle→_handleCommand→
+// rename→begin），调用链深、还有大结构体拷贝，8KB 偏紧；加大到 16KB 给足余量。
+size_t getArduinoLoopTaskStackSize() {
+  return 16 * 1024;   // 16KB
+}
+
 // ---------- GPIO38 板载 WS2812 状态灯 ----------
 // 开机：柔和白色呼吸；播放：自动提取当前动画主题色
 #if USE_STATUS_LED
@@ -239,22 +246,13 @@ void loop() {
 
   telemetry.handle();                 // 处理上位机 TCP 遥测请求（非阻塞）
 
-  // 上传文件期间：屏幕清屏显示静止提示“Receiving file...”，并跳过动画/时钟
-  // 绘制（否则时钟每 500ms 重绘会盖掉提示），CPU 全部让给收发 + 写 SD。
-  // 只在开始/结束状态翻转时刷屏一次，避免每轮循环都刷屏拖慢收发
-  static bool uploadShown = false;
-  if (telemetry.isUploading()) {
-    if (!uploadShown) {
-      uploadShown = true;
-      lcd.fillScreen(FRAME_BG_RGB565);
-      lcd.drawTextCentered("Receiving file...", lcd.height() / 2, 2, TFT_WHITE);
-    }
-    delay(1);
+  // 表情包文件操作期间（上传/删除/重命名/刷新）：全屏文字提示 + 专心处理文件。
+  // 提示画面在 showBusy() 里就地画好（删除/重命名/刷新是同步操作，期间 loop 无法运行）；
+  // 这里只负责真正阻塞让出 CPU（delay(10)≥1 个 tick，让 core1 空闲任务跑起来喂看门狗，防重启）并跳过画面绘制。
+  // 操作完成 hideBusy() 清屏后，下一轮正常走动画/时钟，画面自动恢复。
+  if (telemetry.isBusy()) {
+    delay(10);
     return;
-  }
-  if (uploadShown) {
-    uploadShown = false;
-    lcd.fillScreen(FRAME_BG_RGB565);   // 清掉提示，动画随即恢复
   }
 
   // 上位机改了显示模式：先消费标志，再按新模式运行
@@ -313,5 +311,6 @@ void loop() {
 #if USE_STATUS_LED
   ledUpdate();                // 按上位机灯效样式刷新
 #endif
-  delay(1);                   // 略微让出 CPU
-}
+  delay(10);                  // 必须真阻塞 ≥1 个 tick(10ms) 让空闲任务跑起来喂看门狗；
+                              // delay(1) 在 100Hz tick 下是 vTaskDelay(0)，不阻塞，长时间占 CPU 会触发空闲任务看门狗重启
+  }

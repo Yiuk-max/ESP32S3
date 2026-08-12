@@ -53,7 +53,7 @@ int AnimationManager::pngDrawCallback(PNGDRAW* pDraw) {
                  (int)((int32_t)pDraw->y * animMgr.targetH / animMgr.png.getHeight());
   lcd.pushLine(animMgr.drawX, tgtY, animMgr.targetW, out);
 
-  if ((pDraw->y & 0x0F) == 0) yield();   // 每 16 行喂一次看门狗，防大图解码触发重启
+  if ((pDraw->y & 0x0F) == 0) yield();   // 每 16 行让出一次 CPU（单帧解码很短，yield 足够；别改成 delay 以免拖慢帧率）
   return 1;   // PNGdec 1.1.x：返回非 0 表示继续解码下一行
 }
 
@@ -110,19 +110,31 @@ void AnimationManager::begin() {
       }
     }
     e.close();
-    yield();                             // 扫描可能耗时，喂看门狗防重启
+    delay(10);                           // 扫描可能耗时；必须真阻塞 ≥1 个 tick(10ms) 让 core1 空闲任务跑起来喂看门狗，
+                                         // 否则空闲任务饿死 → 空闲任务看门狗触发重启。
+                                         // 注意：delay(1) 在 100Hz tick 下 = vTaskDelay(0) 不阻塞；yield() 更不阻塞，全都不行
   }
   root.close();
 
   // 3) 按路径排序，保证每次播放顺序稳定（字典序）
-  for (int i = 0; i < animCount; i++) {
-    for (int j = i + 1; j < animCount; j++) {
-      if (anims[j].path < anims[i].path) {
-        Animation t = anims[i];
-        anims[i] = anims[j];
-        anims[j] = t;
+  // ⚠️ 注意：Animation 含 frames[256]，一个结构体约 4~5KB！
+  // 绝不能写 `Animation t = anims[i]` 拷到栈上——loopTask 栈默认仅 8KB，
+  // 而这里可能从 TCP 命令链深处被调用（loop→handle→_handleCommand→rename→begin），
+  // 5KB 栈拷贝 + 调用链直接栈溢出 → 重启（曾实测：删除/新增/重命名每次必重启，
+  // 且发生在 begin() 排序这一刻；delay(10) 喂看门狗无效，因为根本不是看门狗）。
+  // 改用堆上临时区做交换（String 走深拷贝，安全）。
+  Animation* tmp = new Animation;
+  if (tmp != nullptr) {
+    for (int i = 0; i < animCount; i++) {
+      for (int j = i + 1; j < animCount; j++) {
+        if (anims[j].path < anims[i].path) {
+          *tmp = anims[i];     // 深拷贝（String 成员走 operator=）
+          anims[i] = anims[j];
+          anims[j] = *tmp;
+        }
       }
     }
+    delete tmp;
   }
 
   if (animCount > 0) {

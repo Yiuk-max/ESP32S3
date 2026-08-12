@@ -28,6 +28,8 @@ void TelemetryServer::begin(uint16_t port) {
 void TelemetryServer::handle() {
   // 网络掉线：断开客户端、不接收新连接（WiFi 恢复后服务自动继续工作）
   if (WiFi.status() != WL_CONNECTED) {
+    if (_uploadActive) _uploadActive = false;
+    if (_busy) hideBusy();           // 掉线中途的文件操作中止，恢复画面
     if (_client) {
       _client.stop();
       _client = WiFiClient();
@@ -60,6 +62,7 @@ void TelemetryServer::handle() {
       Serial.println("[Telemetry] 客户端断开，放弃未完成的文件接收");
     }
     _uploadActive = false;                    // 上传会话结束
+    if (_busy) hideBusy();                    // 文件操作被中断，恢复画面
     if (_client) _client.stop();
     _client = _server.available();
     if (_client) {
@@ -74,6 +77,7 @@ void TelemetryServer::handle() {
   // （比如上位机中止上传但不关连接），超过 3s 没有新数据则结束“上传中”，恢复画面
   if (_uploadActive && !_receiving && millis() - _uploadLastAct > 3000) {
     _uploadActive = false;
+    if (_busy) hideBusy();                    // 上传会话异常闲置，结束提示恢复画面
   }
 
   // ---- 接收文件裸字节模式（put_file 的数据流，不解析 JSON 行）----
@@ -85,6 +89,7 @@ void TelemetryServer::handle() {
       _recvPart = "";
       _receiving = false;
       _uploadActive = false;                  // 上传会话结束
+      if (_busy) hideBusy();                  // 接收失败，恢复画面
       Serial.println("[Telemetry] 文件接收超时，已放弃: " + _recvPath);
       _ack("put_file", false);
       return;
@@ -182,6 +187,24 @@ void TelemetryServer::_ack(const String& cmd, bool ok) {
   _sendLine(j);
 }
 
+// 全屏文字提示“正在上传/删除/重命名...”（同步操作期间 loop 无法运行，必须就地画）。
+// 用英文：TFT_eSPI 默认字库只有 ASCII，中文会显示乱码。
+void TelemetryServer::showBusy(const char* msg) {
+  _busy = true;
+  _busyMsg = msg;
+  lcd.fillScreen(FRAME_BG_RGB565);
+  lcd.drawTextCentered(msg, lcd.height() / 2, 2, TFT_WHITE);
+  Serial.println("[Telemetry] 文件操作: " + String(msg));
+}
+
+// 操作完成/中断：清除提示。画面随后由动画 update() 自动重画（begin() 已重置首帧标志）
+void TelemetryServer::hideBusy() {
+  if (!_busy) return;
+  _busy = false;
+  _busyMsg = "";
+  lcd.fillScreen(FRAME_BG_RGB565);
+}
+
 static void cleanStaleParts();   // 清理残留 .part 半截文件（定义在文件下方，先声明）
 
 void TelemetryServer::_handleCommand(const String& line) {
@@ -225,9 +248,11 @@ void TelemetryServer::_handleCommand(const String& line) {
   } else if (cmd == "rename_anim") {     // 重命名动画目录（改文件夹名）
     _renameAnim(_extractParam(line, "old"), _extractParam(line, "new"));
   } else if (cmd == "reload_anims") {    // 重新扫描 /gifs（上传/删除后调用）
+    showBusy("UPDATING...");             // 清残留+重扫可能耗时，先盖全屏提示
     cleanStaleParts();                   // 先清掉残留的半截 .part 文件
     animMgr.begin();
-    _uploadActive = false;               // 上传会话结束，屏幕提示随之清除
+    _uploadActive = false;               // 上传会话结束
+    hideBusy();                          // 完成后恢复画面（动画自动重画）
     _ack("reload_anims", true);
   } else {
     _ack("unknown", false);
@@ -273,15 +298,16 @@ static void cleanStaleParts() {
         }
         sf.close();
       }
-      for (int i = 0; i < sn; i++) { SD.remove(subParts[i]); Serial.println("[Telemetry] 清理残留: " + subParts[i]); yield(); }
+      for (int i = 0; i < sn; i++) { SD.remove(subParts[i]); Serial.println("[Telemetry] 清理残留: " + subParts[i]); delay(10); }
     } else if (child.endsWith(".part") && n < 32) {
       parts[n++] = child;
     }
     e.close();
-    yield();
+    delay(10);                           // 清理可能遍历大量文件，必须真阻塞 ≥1 个 tick(10ms) 让空闲任务跑起来喂看门狗；
+                                         // delay(1) 在 100Hz tick 下是 vTaskDelay(0)，不阻塞，等于没喂
   }
   root.close();
-  for (int i = 0; i < n; i++) { SD.remove(parts[i]); Serial.println("[Telemetry] 清理残留: " + parts[i]); yield(); }
+  for (int i = 0; i < n; i++) { SD.remove(parts[i]); Serial.println("[Telemetry] 清理残留: " + parts[i]); delay(10); }
 }
 
 // 递归删除目录（含子目录/文件）——先收集子项再删，
@@ -296,7 +322,7 @@ static void rmDirRecursive(const String& path) {
     if (!child.startsWith("/")) child = path + "/" + child;   // name() 只返回名字时补全路径
     if (n < 32) children[n++] = child;
     e.close();
-    yield();                             // 喂看门狗，防止大批量删除触发重启
+    delay(10);                           // 大批量删除耗时，必须真阻塞 ≥1 个 tick 让空闲任务喂看门狗（delay(1) 不阻塞无效）
   }
   root.close();
   for (int i = 0; i < n; i++) {
@@ -305,7 +331,7 @@ static void rmDirRecursive(const String& path) {
     if (c) c.close();
     if (isDir) rmDirRecursive(children[i]);
     else SD.remove(children[i]);
-    yield();
+    delay(10);
   }
   SD.rmdir(path);
 }
@@ -316,6 +342,7 @@ void TelemetryServer::_listAnims() {
   if (root && root.isDirectory()) {
     bool first = true;
     for (File e = root.openNextFile(); e; e = root.openNextFile()) {
+      delay(10);                       // 大目录扫描耗时长，必须真阻塞 ≥1 个 tick 让空闲任务喂看门狗
       if (e.isDirectory()) {
         String p = String(e.name());
         if (!p.startsWith("/")) p = String(ANIM_ROOT_DIR) + "/" + p;  // 补全完整路径
@@ -339,12 +366,14 @@ void TelemetryServer::_startPutFile(const String& path, uint32_t size) {
   if (!path.startsWith("/gifs/"))                    { Serial.println("[Telemetry] 拒绝 put_file_start: 路径非 /gifs/ 开头: " + path); _ack("put_file_start", false); return; }
   if (path.indexOf("..") >= 0)                       { Serial.println("[Telemetry] 拒绝 put_file_start: 路径含 .. : " + path); _ack("put_file_start", false); return; }
   if (size == 0 || size > 2 * 1024 * 1024)            { Serial.printf("[Telemetry] 拒绝 put_file_start: 大小非法 %u\n", size); _ack("put_file_start", false); return; }
-  if (!ensureDirs(path))                              { Serial.println("[Telemetry] 拒绝 put_file_start: 建目录失败: " + path); _ack("put_file_start", false); return; }
+  if (!_busy) showBusy("UPLOADING...");  // 首个文件开始就盖提示，直到 reload 完成
+  if (!ensureDirs(path))                              { if (_busy) hideBusy(); Serial.println("[Telemetry] 拒绝 put_file_start: 建目录失败: " + path); _ack("put_file_start", false); return; }
 
   String part = path + ".part";
   SD.remove(part);                       // 清掉上次残留的半截文件
   _recvFile = SD.open(part, FILE_WRITE);
   if (!_recvFile) {
+    if (_busy) hideBusy();
     Serial.println("[Telemetry] 打开写入失败: " + part);
     _ack("put_file_start", false);
     return;
@@ -397,8 +426,10 @@ void TelemetryServer::_deleteAnim(const String& name) {
     _ack("del_anim", false);
     return;
   }
+  showBusy("DELETING...");            // 删除可能耗时，先盖全屏提示
   rmDirRecursive(path);
   animMgr.begin();                    // 删除后重新扫描
+  hideBusy();                         // 完成后恢复画面（动画自动重画）
   _ack("del_anim", true);
 }
 
@@ -428,13 +459,23 @@ void TelemetryServer::_renameAnim(const String& oldName, const String& newName) 
     _ack("rename_anim", false);       // 源不存在 / 目标已存在（重名）
     return;
   }
+  showBusy("RENAMING...");            // 重命名+重扫可能耗时，先盖全屏提示
+  uint32_t t0 = millis();
+  Serial.println("[Telemetry] rename: start " + src + " -> " + dst);
   if (!SD.rename(src.c_str(), dst.c_str())) {
-    Serial.println("[Telemetry] 重命名失败: " + src + " -> " + dst);
+    Serial.println("[Telemetry] rename FAILED (" + String(millis() - t0) + "ms): " + src + " -> " + dst);
+    hideBusy();
     _ack("rename_anim", false);
     return;
   }
-  Serial.println("[Telemetry] 重命名: " + src + " -> " + dst);
+  Serial.println("[Telemetry] rename ok (" + String(millis() - t0) + "ms): " + src + " -> " + dst);
+  t0 = millis();
   animMgr.begin();                    // 路径已变，重新扫描
+  // 栈水位：若剩余栈极小(<~200字)说明 rename 调用链把 loopTask 栈快压爆了（栈溢出也会重启）
+  Serial.printf("[Telemetry] begin() done (%lums), loop stack left=%lu words\n",
+                (unsigned long)(millis() - t0),
+                (unsigned long)uxTaskGetStackHighWaterMark(nullptr));
+  hideBusy();                         // 完成后恢复画面（动画自动重画）
   _ack("rename_anim", true);
 }
 
