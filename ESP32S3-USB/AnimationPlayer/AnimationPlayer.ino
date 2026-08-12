@@ -25,6 +25,7 @@
 #include "TelemetryServer.h"
 #include "AppControl.h"
 #include "SettingsManager.h"
+#include "AIConfig.h"
 
 // 覆盖核心默认的 loopTask 栈大小（weak 符号，本强符号优先；默认仅 8KB）。
 // SD 文件操作/重扫可能从 TCP 命令链深处调用（loop→handle→_handleCommand→
@@ -152,6 +153,9 @@ void setup() {
   //     （显示模式/灯效/亮度持久化，重启后保持上次选择，而不是每次都回“轮播”)
   settingsInit();
   lcd.setBrightness(appControl.brightness);   // 应用配置里保存的背光亮度(0~255)
+
+  // 2.6 AI 基础配置：/ai_config.json（模型商/API Key/人格提示词，上位机可改）
+  aiConfigInit();
 
   // 3. 扫描动画资源
   bootStatus("Scanning animations...");

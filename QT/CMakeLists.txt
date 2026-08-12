@@ -19,6 +19,11 @@ add_executable(Esp32TelemetryPanel
     main.cpp
     MainWindow.h
     MainWindow.cpp
+    MainWindowControlPage.cpp
+    MainWindowGifPage.cpp
+    MainWindowAiPage.cpp
+    ChatPage.h
+    ChatPage.cpp
     TelemetryClient.h
     TelemetryClient.cpp
     resources.qrc

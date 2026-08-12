@@ -17,6 +17,8 @@ class QTabWidget;
 class QListWidget;
 class QComboBox;
 class QSlider;
+class QCheckBox;
+class ChatPage;
 
 // 主面板：连接控制 + 四块状态显示（基本状态 / 内存 / 存储 / 网络）+ 通信日志
 class MainWindow : public QMainWindow {
@@ -37,6 +39,8 @@ private slots:
 
     // ---- 表情包管理页 ----
     void onAnimListReceived(const QStringList& anims);
+    void onAiConfigReceived(const AiConfigData& config);
+    void onAiSaveClicked();
     void onAnimSelected(int row);
     void onRefreshAnims();
     void onUploadAnim();
@@ -56,6 +60,8 @@ private:
     QWidget* buildNetworkBox();
     QWidget* buildControlPage();     // 第二个页面：灯效 / 显示模式控制
     QWidget* buildGifPage();         // 第三个页面：表情包管理(上传/预览/删除)
+    QWidget* buildAiPage();          // 第四个页面：AI 基础配置
+    QWidget* buildChatPage();        // 第五个页面：AI 对话(function_calling)
 
     void setConnState(const QString& text, const QString& color);
     void setControlEnabled(bool en);      // 控制页控件随连接状态启用/禁用
@@ -133,4 +139,18 @@ private:
     QString m_pendingSelect;       // 列表刷新后要自动选中的动画名
     QString m_previewAnim;         // 当前预览的动画名
     bool    m_previewFallback = false;  // 是否已尝试根目录直放帧
+
+    // AI 设置页
+    QCheckBox*      m_aiEnabled = nullptr;   // AI 功能总开关
+    QComboBox*      m_aiVendor = nullptr;    // 模型商（目前仅 deepseek）
+    QLineEdit*      m_aiBaseUrl = nullptr;   // API 地址
+    QComboBox*      m_aiModel = nullptr;     // 模型名
+    QLineEdit*      m_aiApiKey = nullptr;    // API Key（密码框）
+    QLabel*         m_aiKeyState = nullptr;  // 板端 key 是否已设置/掩码
+    QPlainTextEdit* m_aiPrompt = nullptr;    // AI 人格/系统提示词
+    QPushButton*    m_aiSaveBtn = nullptr;   // 保存到板子
+    QLabel*         m_aiStatus = nullptr;    // 保存结果提示
+
+    // AI 对话页
+    ChatPage* m_chatPage = nullptr;
 };

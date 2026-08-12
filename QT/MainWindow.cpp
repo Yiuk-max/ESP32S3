@@ -1,4 +1,10 @@
+// MainWindow.cpp — 主窗口核心：构造函数 + 监控页构建 + 连接/状态/通用工具
+// 页面与槽按职责拆分（类成员函数可分布多个 .cpp）：
+//   MainWindowControlPage.cpp  控制页（灯效/模式/亮度）
+//   MainWindowGifPage.cpp      表情包管理页
+//   MainWindowAiPage.cpp       AI 设置页
 #include "MainWindow.h"
+#include "ChatPage.h"
 
 #include <QLineEdit>
 #include <QSpinBox>
@@ -21,22 +27,8 @@
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QListWidget>
-#include <QFrame>
-#include <QFileDialog>
-#include <QInputDialog>
-#include <QMessageBox>
-#include <QProcess>
-#include <QPixmap>
-#include <QDir>
-#include <QFileInfo>
+#include <QCheckBox>
 #include <QCoreApplication>
-
-#ifdef Q_OS_WIN
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#endif
 
 MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent)
@@ -76,7 +68,7 @@ MainWindow::MainWindow(QWidget* parent)
     QWidget* central = new QWidget(this);
     QVBoxLayout* root = new QVBoxLayout(central);
 
-    // 两个页面：监控 / 控制
+    // 五个页面：监控 / 控制 / 表情包管理 / AI 设置 / AI 对话
     QTabWidget* tabs = new QTabWidget(central);
     QWidget* monPage = new QWidget(tabs);
     QVBoxLayout* monLay = new QVBoxLayout(monPage);
@@ -86,6 +78,8 @@ MainWindow::MainWindow(QWidget* parent)
     tabs->addTab(monPage, QStringLiteral("监控"));
     tabs->addTab(buildControlPage(), QStringLiteral("控制"));
     tabs->addTab(buildGifPage(), QStringLiteral("表情包管理"));
+    tabs->addTab(buildAiPage(), QStringLiteral("AI 设置"));
+    tabs->addTab(buildChatPage(), QStringLiteral("AI 对话"));
     root->addWidget(tabs);
     setCentralWidget(central);
 
@@ -123,6 +117,7 @@ MainWindow::MainWindow(QWidget* parent)
 
     // 表情包管理页
     connect(m_client, &TelemetryClient::animListReceived, this, &MainWindow::onAnimListReceived);
+    connect(m_client, &TelemetryClient::aiConfigReceived, this, &MainWindow::onAiConfigReceived);
     connect(m_client, &TelemetryClient::uploadProgress,   this, &MainWindow::onUploadProgress);
     connect(m_client, &TelemetryClient::uploadFinished,   this, &MainWindow::onUploadFinished);
     connect(m_client, &TelemetryClient::fileReceived,     this, &MainWindow::onFileReceived);
@@ -131,6 +126,10 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_uploadBtn,  &QPushButton::clicked, this, &MainWindow::onUploadAnim);
     connect(m_renameBtn,  &QPushButton::clicked, this, &MainWindow::onRenameAnim);
     connect(m_deleteBtn,  &QPushButton::clicked, this, &MainWindow::onDeleteAnim);
+    connect(m_aiSaveBtn,  &QPushButton::clicked, this, &MainWindow::onAiSaveClicked);
+
+    // AI 对话页：板端动画列表同步给聊天页（注入 system prompt，供 AI 准确调用 play_emoji）
+    connect(m_client, &TelemetryClient::animListReceived, m_chatPage, &ChatPage::onBoardAnimList);
 
     // 运行时长本地走秒（两次状态之间也连续走动）
     QTimer* upTimer = new QTimer(this);
@@ -147,7 +146,7 @@ MainWindow::MainWindow(QWidget* parent)
 }
 
 // ---------------------------------------------------------------
-// UI 构建
+// 监控页 UI 构建
 // ---------------------------------------------------------------
 QWidget* MainWindow::buildConnectionBox() {
     QGroupBox* box = new QGroupBox("连接", this);
@@ -250,148 +249,7 @@ QWidget* MainWindow::buildNetworkBox() {
 }
 
 // ---------------------------------------------------------------
-// 第二个页面：背板灯效 + 显示模式控制
-// ---------------------------------------------------------------
-QWidget* MainWindow::buildControlPage() {
-    QWidget* page = new QWidget(this);
-    QVBoxLayout* v = new QVBoxLayout(page);
-
-    // ---- 背板 RGB 灯 ----
-    QGroupBox* ledBox = new QGroupBox("背板 RGB 灯", page);
-    QVBoxLayout* ledLay = new QVBoxLayout(ledBox);
-    m_ledDefault = new QRadioButton("默认（跟随播放画面主题色）", ledBox);
-    m_ledRainbow = new QRadioButton("彩虹渐变", ledBox);
-    m_ledWhite   = new QRadioButton("白色渐变（呼吸）", ledBox);
-    m_ledOff     = new QRadioButton("关闭", ledBox);
-    m_ledDefault->setChecked(true);
-    m_ledGroup = new QButtonGroup(page);
-    m_ledGroup->addButton(m_ledDefault, 0);
-    m_ledGroup->addButton(m_ledRainbow, 1);
-    m_ledGroup->addButton(m_ledWhite,   2);
-    m_ledGroup->addButton(m_ledOff,     3);
-    ledLay->addWidget(m_ledDefault);
-    ledLay->addWidget(m_ledRainbow);
-    ledLay->addWidget(m_ledWhite);
-    ledLay->addWidget(m_ledOff);
-
-    // ---- 显示模式 ----
-    QGroupBox* modeBox = new QGroupBox("显示模式", page);
-    QVBoxLayout* modeLay = new QVBoxLayout(modeBox);
-    m_modeAuto  = new QRadioButton("双模式轮流（表情包 ↔ 时间屏幕）", modeBox);
-    m_modeEmoji = new QRadioButton("表情包播放", modeBox);
-    m_modeClock = new QRadioButton("时间屏幕", modeBox);
-    m_modeAuto->setChecked(true);
-    m_modeGroup = new QButtonGroup(page);
-    m_modeGroup->addButton(m_modeAuto,  0);
-    m_modeGroup->addButton(m_modeEmoji, 1);
-    m_modeGroup->addButton(m_modeClock, 2);
-    modeLay->addWidget(m_modeAuto);
-    modeLay->addWidget(m_modeEmoji);
-    modeLay->addWidget(m_modeClock);
-
-    // ---- 背光亮度（调低可减少背光电流与整板发热）----
-    QGroupBox* brightBox = new QGroupBox("背光亮度（调低可减少发热）", page);
-    QVBoxLayout* brightLay = new QVBoxLayout(brightBox);
-    QHBoxLayout* brightRow = new QHBoxLayout;
-    m_brightnessSlider = new QSlider(Qt::Horizontal, brightBox);
-    m_brightnessSlider->setRange(0, 255);
-    m_brightnessSlider->setValue(120);   // 与板端 config.h 的 LCD_BRIGHTNESS 默认一致
-    m_brightnessSlider->setTickPosition(QSlider::TicksBelow);
-    m_brightnessSlider->setTickInterval(51);
-    brightRow->addWidget(new QLabel("0", brightBox));
-    brightRow->addWidget(m_brightnessSlider, 1);
-    brightRow->addWidget(new QLabel("255", brightBox));
-    brightLay->addLayout(brightRow);
-    m_brightnessLabel = new QLabel(QStringLiteral("亮度: %1 (%2%)")
-                                       .arg(120).arg((120 * 100 + 127) / 255), brightBox);
-    brightLay->addWidget(m_brightnessLabel);
-    brightBox->setMaximumWidth(600);
-
-    // ---- 状态/日志刷新频率 ----
-    QGroupBox* freqBox = new QGroupBox("状态/日志刷新频率", page);
-    QHBoxLayout* freqLay = new QHBoxLayout(freqBox);
-    m_logFreqCombo = new QComboBox(freqBox);
-    m_logFreqCombo->addItem(QStringLiteral("关闭自动刷新"), 0);
-    m_logFreqCombo->addItem(QStringLiteral("0.5 秒"), 500);
-    m_logFreqCombo->addItem(QStringLiteral("1 秒"), 1000);
-    m_logFreqCombo->addItem(QStringLiteral("2 秒"), 2000);
-    m_logFreqCombo->addItem(QStringLiteral("3 秒（默认）"), 3000);
-    m_logFreqCombo->addItem(QStringLiteral("5 秒"), 5000);
-    m_logFreqCombo->addItem(QStringLiteral("10 秒"), 10000);
-    m_logFreqCombo->setCurrentIndex(4);   // 默认 3 秒
-    freqLay->addWidget(m_logFreqCombo);
-    freqLay->addWidget(new QLabel(QStringLiteral("上传期间会自动暂停轮询，避免干扰文件传输"), freqBox), 1);
-    freqBox->setMaximumWidth(600);
-
-    // ---- 指令结果 ----
-    m_ctrlStatus = new QLabel("未连接：连接后在此控制板端灯效与显示模式", page);
-    m_ctrlStatus->setWordWrap(true);
-
-    v->addWidget(ledBox);
-    v->addWidget(modeBox);
-    v->addWidget(brightBox);
-    v->addWidget(freqBox);
-    v->addWidget(m_ctrlStatus);
-    v->addStretch(1);
-    return page;
-}
-
-// ---------------------------------------------------------------
-// 第三个页面：表情包管理（列表 + 预览 + 上传 + 删除）
-// ---------------------------------------------------------------
-QWidget* MainWindow::buildGifPage() {
-    QWidget* page = new QWidget(this);
-    QHBoxLayout* h = new QHBoxLayout(page);
-
-    // ---- 左：动画列表 + 操作按钮 ----
-    QWidget* left = new QWidget(page);
-    QVBoxLayout* lv = new QVBoxLayout(left);
-    lv->addWidget(new QLabel("板端动画（/gifs）:", left));
-    m_animList = new QListWidget(left);
-    lv->addWidget(m_animList, 1);
-
-    QHBoxLayout* btns = new QHBoxLayout;
-    m_refreshBtn = new QPushButton("刷新列表", left);
-    m_uploadBtn  = new QPushButton("上传 GIF", left);
-    m_renameBtn  = new QPushButton("重命名", left);
-    m_deleteBtn  = new QPushButton("删除选中", left);
-    m_refreshBtn->setEnabled(false);
-    m_uploadBtn->setEnabled(false);
-    m_renameBtn->setEnabled(false);
-    m_deleteBtn->setEnabled(false);
-    btns->addWidget(m_refreshBtn);
-    btns->addWidget(m_uploadBtn);
-    btns->addWidget(m_renameBtn);
-    btns->addWidget(m_deleteBtn);
-    lv->addLayout(btns);
-
-    // ---- 右：预览 + 进度 ----
-    QWidget* right = new QWidget(page);
-    QVBoxLayout* rv = new QVBoxLayout(right);
-    rv->addWidget(new QLabel("预览（第一帧）:", right));
-    m_previewLabel = new QLabel("连接板子后点选动画查看预览", right);
-    m_previewLabel->setAlignment(Qt::AlignCenter);
-    m_previewLabel->setMinimumSize(180, 180);
-    m_previewLabel->setFrameShape(QFrame::StyledPanel);
-    rv->addWidget(m_previewLabel, 1);
-
-    rv->addSpacing(6);
-    m_uploadBar = new QProgressBar(right);
-    m_uploadBar->setRange(0, 100);
-    m_uploadBar->setValue(0);
-    rv->addWidget(m_uploadBar);
-
-    m_animStatus = new QLabel("未连接", right);
-    m_animStatus->setWordWrap(true);
-    rv->addWidget(m_animStatus);
-
-    h->addWidget(left, 1);
-    h->addWidget(right, 1);
-    return page;
-}
-
-// ---------------------------------------------------------------
-// 槽
+// 槽：连接
 // ---------------------------------------------------------------
 void MainWindow::onConnectClicked() {
     if (m_client->isConnected()) {
@@ -427,6 +285,17 @@ void MainWindow::onClientConnected() {
     m_deleteBtn->setEnabled(true);
     m_animStatus->setText("已连接，正在获取动画列表...");
     m_client->requestAnimList();
+
+    // AI 设置页：启用控件并读取板端配置
+    m_aiEnabled->setEnabled(true);
+    m_aiVendor->setEnabled(true);
+    m_aiBaseUrl->setEnabled(true);
+    m_aiModel->setEnabled(true);
+    m_aiApiKey->setEnabled(true);
+    m_aiPrompt->setEnabled(true);
+    m_aiSaveBtn->setEnabled(true);
+    m_aiStatus->setText("已连接，正在读取板端 AI 配置...");
+    m_client->requestAiConfig();
 }
 
 void MainWindow::onClientDisconnected() {
@@ -450,6 +319,18 @@ void MainWindow::onClientDisconnected() {
     m_previewLabel->setText("未连接");
     m_uploadBar->setValue(0);
     m_animStatus->setText("未连接");
+
+    // AI 设置页复位
+    m_aiEnabled->setEnabled(false);
+    m_aiVendor->setEnabled(false);
+    m_aiBaseUrl->setEnabled(false);
+    m_aiModel->setEnabled(false);
+    m_aiApiKey->setEnabled(false);
+    m_aiPrompt->setEnabled(false);
+    m_aiSaveBtn->setEnabled(false);
+    m_aiApiKey->clear();
+    m_aiKeyState->setText("板端未设置 API Key");
+    m_aiStatus->setText("未连接：连接后在此修改 AI 配置");
 
     // 清空面板
     m_chipLabel->setText("--");
@@ -554,38 +435,7 @@ void MainWindow::onStatusReceived(const StatusData& s) {
         m_brightnessSlider->setValue(qBound(0, s.brightness, 255));
 }
 
-// 控制页：用户点了灯效单选 → 发给板子
-void MainWindow::onLedStyleClicked(int id) {
-    if (!m_client->isConnected()) {
-        onLog(QStringLiteral("[控制] 未连接，无法设置灯效"));
-        return;
-    }
-    static const char* styles[] = {"default", "rainbow", "white_fade", "off"};
-    if (id < 0 || id > 3) return;
-    m_client->setLedStyle(QString::fromLatin1(styles[id]));
-}
-
-// 控制页：用户点了显示模式单选 → 发给板子
-void MainWindow::onModeClicked(int id) {
-    if (!m_client->isConnected()) {
-        onLog(QStringLiteral("[控制] 未连接，无法设置显示模式"));
-        return;
-    }
-    static const char* modes[] = {"auto", "emoji", "clock"};
-    if (id < 0 || id > 2) return;
-    m_client->setDisplayMode(QString::fromLatin1(modes[id]));
-}
-
-// 控制页：亮度滑块松手 → 发给板子（拖动过程不发送，只在松手时发一次）
-void MainWindow::onBrightnessChanged(int value) {
-    if (!m_client->isConnected()) {
-        onLog(QStringLiteral("[控制] 未连接，无法设置亮度"));
-        return;
-    }
-    m_client->setBrightness(qBound(0, value, 255));
-}
-
-// 板子确认了控制指令
+// 板子确认了控制指令（按命令分发给各页面状态标签）
 void MainWindow::onCommandAcked(const QString& cmd, bool ok) {
     // 删除动画：成功则刷新列表
     if (cmd == "del_anim") {
@@ -605,6 +455,21 @@ void MainWindow::onCommandAcked(const QString& cmd, bool ok) {
         } else {
             m_animStatus->setText("重命名失败：名称非法、源不存在或新名称已存在");
         }
+        return;
+    }
+    // AI 配置：保存成功后回读确认（含新 Key 掩码）
+    if (cmd == "set_ai_config") {
+        if (ok) {
+            m_aiStatus->setText("✓ AI 配置已保存到板子");
+            m_client->requestAiConfig();
+        } else {
+            m_aiStatus->setText("✗ AI 配置保存失败");
+        }
+        return;
+    }
+    // AI function_calling：板子确认开始播放指定表情包
+    if (cmd == "play_anim") {
+        if (m_chatPage) m_chatPage->notifyPlayAnimResult(ok);
         return;
     }
     // 预览取帧失败：再试一次根目录直放的帧（旧工具可能没建 frames/ 子目录）
@@ -630,180 +495,17 @@ void MainWindow::onCommandAcked(const QString& cmd, bool ok) {
     }
 }
 
-// ---------------------------------------------------------------
-// 表情包管理页槽
-// ---------------------------------------------------------------
-void MainWindow::onAnimListReceived(const QStringList& anims) {
-    m_animList->clear();
-    m_animList->addItems(anims);
-    m_animStatus->setText(QStringLiteral("共 %1 个动画").arg(anims.size()));
-    if (!m_pendingSelect.isEmpty()) {
-        const int row = anims.indexOf(m_pendingSelect);
-        if (row >= 0) {
-            m_animList->setCurrentRow(row);
-            onAnimSelected(row);
-        }
-        m_pendingSelect.clear();
-    }
-}
-
-void MainWindow::onAnimSelected(int row) {
-    QListWidgetItem* it = m_animList->item(row);
-    if (!it) return;
-    m_previewAnim = it->text();
-    m_previewFallback = false;
-    m_previewLabel->setText("加载预览...");
-    m_client->fetchFile(QStringLiteral("/gifs/%1/frames/0000.png").arg(m_previewAnim));
-}
-
-void MainWindow::onRefreshAnims() {
-    m_client->requestAnimList();
-}
-
-void MainWindow::onDeleteAnim() {
-    QListWidgetItem* it = m_animList->currentItem();
-    if (!it) {
-        m_animStatus->setText("请先在列表中选择要删除的动画");
-        return;
-    }
-    const QString name = it->text();
-    const auto ret = QMessageBox::question(this, "删除动画",
-                                           QStringLiteral("确定删除 /gifs/%1 吗？").arg(name));
-    if (ret != QMessageBox::Yes) return;
-    m_client->deleteAnimation(name);
-    m_animStatus->setText(QStringLiteral("正在删除 %1 ...").arg(name));
-}
-
-void MainWindow::onRenameAnim() {
-    QListWidgetItem* it = m_animList->currentItem();
-    if (!it) {
-        m_animStatus->setText("请先在列表中选择要重命名的动画");
-        return;
-    }
-    const QString oldName = it->text();
-    const QString rawName = QInputDialog::getText(this, "重命名动画",
-                                                  QStringLiteral("板端文件夹名（/gifs/<名称>），当前：%1")
-                                                      .arg(oldName),
-                                                  QLineEdit::Normal, oldName);
-    if (rawName.isEmpty() || rawName == oldName) return;
-    // 与板端校验一致：允许中文等 UTF-8 名称和空格，
-    // 只去掉路径分隔符 / FAT 非法字符 / 控制字符
-    QString name;
-    for (const QChar& c : rawName) {
-        const ushort u = c.unicode();
-        if (u < 0x20 || c == '/' || c == '\\' || c == ':' || c == '*' ||
-            c == '?' || c == '"' || c == '<' || c == '>' || c == '|')
-            continue;
-        name += c;
-    }
-    if (name.trimmed().isEmpty()) {
-        m_animStatus->setText("名称不合法（不能为空/仅空白）");
-        return;
-    }
-    m_pendingSelect = name;                    // 刷新列表后自动选中新名称
-    m_animStatus->setText(QStringLiteral("正在重命名 %1 → %2 ...").arg(oldName, name));
-    m_client->renameAnimation(oldName, name);
-}
-
-void MainWindow::onUploadAnim() {
-    if (!m_client->isConnected()) {
-        m_animStatus->setText("未连接：先连接板子再上传");
-        return;
-    }
-    const QString gif = QFileDialog::getOpenFileName(this, "选择原始 GIF", QString(),
-                                                     "GIF 动画 (*.gif);;所有文件 (*.*)");
-    if (gif.isEmpty()) return;
-
-    // 默认名字 = GIF 文件名，只保留安全字符，避免 SD 路径出问题
-    QString safe;
-    for (const QChar& c : QFileInfo(gif).completeBaseName()) {
-        if (c.isLetterOrNumber() || c == '_' || c == '-') safe += c;
-    }
-    if (safe.isEmpty()) safe = QStringLiteral("anim");
-    const QString rawName = QInputDialog::getText(this, "动画名称",
-                                                  "板端文件夹名（/gifs/<名称>）：",
-                                                  QLineEdit::Normal, safe);
-    if (rawName.isEmpty()) return;
-    // 用户可能输入了空格/引号等，统一过滤成安全字符，避免 SD 路径和 JSON 出问题
-    QString name;
-    for (const QChar& c : rawName) {
-        if (c.isLetterOrNumber() || c == '_' || c == '-') name += c;
-    }
-    if (name.isEmpty()) name = QStringLiteral("anim");
-
-    const QString outDir = toolsDir() + "/output/" + name;
-    QDir(outDir).removeRecursively();          // 清掉旧输出，避免混入旧帧
-
-    m_uploadNamePending = name;
-    m_pendingSelect = name;
-    m_animStatus->setText("正在调用 run.bat 处理 GIF...（需已安装 Python + Pillow + numpy）");
-
-    if (m_proc) {
-        if (m_proc->state() != QProcess::NotRunning) m_proc->kill();
-        delete m_proc;
-    }
-    m_proc = new QProcess(this);
-    m_proc->setProcessChannelMode(QProcess::SeparateChannels);
-#ifdef Q_OS_WIN
-    // 隐藏 run.bat 的控制台黑窗（GUI 程序启动 .bat 默认会弹 cmd 窗口）
-    m_proc->setCreateProcessArgumentsModifier(
-        [](QProcess::CreateProcessArguments* args) { args->flags |= CREATE_NO_WINDOW; });
-#endif
-    connect(m_proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
-            this, &MainWindow::onProcessFinished);
-    m_proc->start(toolsDir() + "/run.bat", QStringList() << gif << outDir);
-}
-
-void MainWindow::onProcessFinished(int exitCode, QProcess::ExitStatus status) {
-    const QByteArray out = m_proc ? m_proc->readAllStandardOutput() : QByteArray();
-    const QByteArray err = m_proc ? m_proc->readAllStandardError() : QByteArray();
-    const QString text = QString::fromLocal8Bit(out + err).trimmed();
-
-    if (exitCode == 0 && status == QProcess::NormalExit) {
-        const QString outDir = toolsDir() + "/output/" + m_uploadNamePending;
-        if (QFileInfo::exists(outDir + "/manifest.txt")) {
-            m_animStatus->setText("处理完成，正在上传到板子...");
-            m_client->uploadAnimation(m_uploadNamePending, outDir);
-        } else {
-            m_animStatus->setText(QStringLiteral("处理失败：未生成 manifest.txt\n%1")
-                                      .arg(text.right(300)));
-        }
-    } else {
-        m_animStatus->setText(QStringLiteral("处理失败（exit=%1）\n%2")
-                                  .arg(exitCode).arg(text.right(300)));
-    }
-}
-
-void MainWindow::onUploadProgress(int done, int total) {
-    m_uploadBar->setRange(0, qMax(1, total));
-    m_uploadBar->setValue(done);
-    m_animStatus->setText(QStringLiteral("上传中 %1 / %2 ...").arg(done).arg(total));
-}
-
-void MainWindow::onUploadFinished(const QString& name, bool ok, const QString& msg) {
-    m_uploadBar->setValue(0);
-    if (ok) {
-        m_animStatus->setText(QStringLiteral("✓ %1 已上传到板子").arg(name));
-        m_client->requestAnimList();        // 刷新列表（会自动选中刚上传的）
-    } else {
-        m_animStatus->setText(QStringLiteral("✗ %1 上传失败：%2").arg(name, msg));
-    }
-}
-
-void MainWindow::onFileReceived(const QString& path, const QByteArray& data) {
-    Q_UNUSED(path)
-    QPixmap pm;
-    if (!pm.loadFromData(data, "PNG")) {
-        m_previewLabel->setText("无法解析 PNG 预览");
-        return;
-    }
-    m_previewLabel->setPixmap(pm.scaled(m_previewLabel->size(),
-                                        Qt::KeepAspectRatio, Qt::SmoothTransformation));
-}
-
 void MainWindow::onLog(const QString& line) {
     m_log->appendPlainText(QStringLiteral("[%1] %2")
                                .arg(QDateTime::currentDateTime().toString("HH:mm:ss"), line));
+}
+
+// ---------------------------------------------------------------
+// 第五个页面：AI 对话（DeepSeek function_calling → 板子播表情包）
+// ---------------------------------------------------------------
+QWidget* MainWindow::buildChatPage() {
+    m_chatPage = new ChatPage(m_client, this);
+    return m_chatPage;
 }
 
 QString MainWindow::toolsDir() const {

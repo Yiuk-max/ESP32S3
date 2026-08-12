@@ -309,6 +309,22 @@ void AnimationManager::switchTo(int idx) {
 }
 
 // ---------------------------------------------------------------------------
+// 按名称播放：名称 = /gifs 下的文件夹名（AI function_calling 用）
+// ---------------------------------------------------------------------------
+bool AnimationManager::playByName(const String& name) {
+  if (name.length() == 0 || animCount == 0) return false;
+  for (int i = 0; i < animCount; i++) {
+    int slash = anims[i].path.lastIndexOf('/');
+    String nm = (slash >= 0) ? anims[i].path.substring(slash + 1) : anims[i].path;
+    if (nm == name) {
+      switchTo(i);
+      return true;
+    }
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------------------
 // 播放状态机：按每帧时长推进，播满 PLAYS_PER_GIF 遍后切下一个
 // ---------------------------------------------------------------------------
 void AnimationManager::update() {

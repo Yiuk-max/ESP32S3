@@ -35,6 +35,10 @@ public:
     *r = themeR; *g = themeG; *b = themeB;
   }
 
+  // 按文件夹名（如 "happy"）立即播放对应动画；找不到返回 false。
+  // AI function_calling 等外部按名字触发播放时用
+  bool playByName(const String& name);
+
   // 最近一次 update() 是否画了新帧（主循环据此把底部 IP 叠回动画上）
   bool frameDrawn = false;
 

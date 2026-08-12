@@ -50,6 +50,19 @@ struct StatusData {
     quint64 sdFree() const    { return sdTotal >= sdUsed      ? sdTotal    - sdUsed     : 0; }
 };
 
+// AI 基础配置（与板端 get_ai_config 的 config 段一一对应；api_key 只回掩码）
+struct AiConfigData {
+    bool valid = false;
+    bool enabled = false;       // AI 功能总开关
+    QString vendor;             // 模型商（目前仅 deepseek）
+    QString baseUrl;            // API 地址
+    QString model;              // 模型名
+    bool apiKeySet = false;     // 板端是否已配置 API Key
+    QString apiKeyMasked;       // 掩码显示，如 sk-****1234
+    QString apiKey;             // 明文 Key（板端 get_ai_config 回传，聊天页直接用；仅存内存）
+    QString systemPrompt;       // AI 人格/系统提示词
+};
+
 // TCP + JSON 通信客户端：连接板子 → 发 {"cmd":"get_status"} → 收 status JSON
 class TelemetryClient : public QObject {
     Q_OBJECT
@@ -68,12 +81,19 @@ public slots:
     void setLedStyle(const QString& style);     // 设置灯效: default/rainbow/white_fade/off
     void setBrightness(int level);              // 设置背光亮度 0~255
 
+    // ---- AI 配置 ----
+    void requestAiConfig();                     // 读板端 AI 配置（key 只回掩码）
+    void setAiConfig(bool enabled, const QString& vendor, const QString& baseUrl,
+                     const QString& model, const QString& apiKey, const QString& systemPrompt);
+    // apiKey 传空串 = 不修改板端已有 key
+
     // ---- 表情包管理 ----
     void requestAnimList();                        // 列出板端动画
     void uploadAnimation(const QString& name, const QString& dir); // 上传处理好的目录(manifest+frames)
     void deleteAnimation(const QString& name);     // 删除板端动画
     void renameAnimation(const QString& oldName, const QString& newName); // 重命名板端动画
     void fetchFile(const QString& path);           // 下载板端文件(预览第一帧用)
+    void playAnimation(const QString& name);       // 立即播放指定动画（AI function_calling）
 
 signals:
     void connected();
@@ -82,6 +102,7 @@ signals:
     void statusReceived(const StatusData& status);
     void commandAcked(const QString& cmd, bool ok);  // 板子已处理上位机控制指令
     void animListReceived(const QStringList& anims); // 板端动画列表
+    void aiConfigReceived(const AiConfigData& config); // 板端 AI 配置
     void uploadProgress(int done, int total);        // 上传进度
     void uploadFinished(const QString& name, bool ok, const QString& msg);
     void fileReceived(const QString& path, const QByteArray& data); // 下载到文件内容

@@ -13,6 +13,28 @@
 #include <QDir>
 #include <QDebug>
 
+// JSON 字符串转义（人格提示词/API 地址可能含引号、换行等字符）
+static QString jsonEscape(const QString& s) {
+    QString out;
+    out.reserve(s.size() + 8);
+    for (const QChar& ch : s) {
+        switch (ch.unicode()) {
+        case '"':  out += QStringLiteral("\\\""); break;
+        case '\\': out += QStringLiteral("\\\\"); break;
+        case '\n': out += QStringLiteral("\\n");   break;
+        case '\r': out += QStringLiteral("\\r");   break;
+        case '\t': out += QStringLiteral("\\t");   break;
+        default:
+            if (ch.unicode() < 0x20)
+                out += QStringLiteral("\\u%1")
+                           .arg(static_cast<int>(ch.unicode()), 4, 16, QLatin1Char('0'));
+            else
+                out += ch;
+        }
+    }
+    return out;
+}
+
 TelemetryClient::TelemetryClient(QObject* parent)
     : QObject(parent)
 {
@@ -91,6 +113,29 @@ void TelemetryClient::setBrightness(int level) {
 }
 
 // ---------------------------------------------------------------
+// AI 配置
+// ---------------------------------------------------------------
+void TelemetryClient::requestAiConfig() {
+    sendLine(QStringLiteral("{\"cmd\":\"get_ai_config\"}"));
+}
+
+// apiKey 为空 = 不修改板端已有 key（协议层省略该字段）
+void TelemetryClient::setAiConfig(bool enabled, const QString& vendor, const QString& baseUrl,
+                                  const QString& model, const QString& apiKey,
+                                  const QString& systemPrompt) {
+    QString j = QStringLiteral("{\"cmd\":\"set_ai_config\",\"enabled\":%1,\"vendor\":\"%2\","
+                               "\"base_url\":\"%3\",\"model\":\"%4\"")
+                    .arg(enabled ? QStringLiteral("true") : QStringLiteral("false"))
+                    .arg(jsonEscape(vendor))
+                    .arg(jsonEscape(baseUrl))
+                    .arg(jsonEscape(model));
+    if (!apiKey.isEmpty())
+        j += QStringLiteral(",\"api_key\":\"%1\"").arg(jsonEscape(apiKey));
+    j += QStringLiteral(",\"system_prompt\":\"%1\"}").arg(jsonEscape(systemPrompt));
+    sendLine(j);
+}
+
+// ---------------------------------------------------------------
 // 表情包管理
 // ---------------------------------------------------------------
 void TelemetryClient::requestAnimList() {
@@ -106,6 +151,10 @@ void TelemetryClient::renameAnimation(const QString& oldName, const QString& new
                  .arg(oldName, newName));
 }
 
+// 立即播放指定动画（AI function_calling 的 play_emoji 工具用）
+void TelemetryClient::playAnimation(const QString& name) {
+    sendLine(QStringLiteral("{\"cmd\":\"play_anim\",\"name\":\"%1\"}").arg(name));
+}
 void TelemetryClient::fetchFile(const QString& path) {
     // 切换预览目标时清掉旧的下载状态，避免串数据
     m_fetchActive = false;
@@ -257,7 +306,12 @@ void TelemetryClient::onSocketError(QAbstractSocket::SocketError error) {
 }
 
 void TelemetryClient::handleIncoming(const QByteArray& data) {
-    emit logMessage(QStringLiteral("[接收] %1").arg(QString::fromUtf8(data)));
+    // ai_config 含明文 API Key：日志打码，不打印原始 JSON（Key 仅存内存用于聊天页）
+    const QString raw = QString::fromUtf8(data);
+    if (raw.contains(QStringLiteral("\"type\":\"ai_config\"")))
+        emit logMessage(QStringLiteral("[接收] ai_config（含 API Key，已打码）"));
+    else
+        emit logMessage(QStringLiteral("[接收] %1").arg(raw));
 
     QJsonParseError err;
     const QJsonDocument doc = QJsonDocument::fromJson(data, &err);
@@ -319,6 +373,25 @@ void TelemetryClient::handleIncoming(const QByteArray& data) {
     }
     if (type == QStringLiteral("error")) {
         emit logMessage(QStringLiteral("[协议] 板子报错: %1").arg(root.value(QStringLiteral("msg")).toString()));
+        return;
+    }
+    if (type == QStringLiteral("ai_config")) {
+        const QJsonObject c = root.value(QStringLiteral("config")).toObject();
+        AiConfigData d;
+        d.valid = true;
+        d.enabled     = c.value(QStringLiteral("enabled")).toBool();
+        d.vendor      = c.value(QStringLiteral("vendor")).toString();
+        d.baseUrl     = c.value(QStringLiteral("base_url")).toString();
+        d.model       = c.value(QStringLiteral("model")).toString();
+        d.apiKeySet   = c.value(QStringLiteral("api_key_set")).toBool();
+        d.apiKeyMasked = c.value(QStringLiteral("api_key_masked")).toString();
+        d.apiKey      = c.value(QStringLiteral("api_key")).toString();   // 明文（板端回传）
+        d.systemPrompt = c.value(QStringLiteral("system_prompt")).toString();
+        emit logMessage(QStringLiteral("[协议] AI 配置: enabled=%1, vendor=%2, model=%3, key=%4")
+                            .arg(d.enabled ? QStringLiteral("开") : QStringLiteral("关"))
+                            .arg(d.vendor, d.model)
+                            .arg(d.apiKeySet ? d.apiKeyMasked : QStringLiteral("未设置")));
+        emit aiConfigReceived(d);
         return;
     }
     if (type != QStringLiteral("status")) return;

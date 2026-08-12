@@ -8,6 +8,7 @@
 #include "AppControl.h"
 #include "AnimationManager.h"
 #include "SettingsManager.h"
+#include "AIConfig.h"
 #include "LCDManager.h"
 
 TelemetryServer telemetry;   // 全局实例定义
@@ -140,8 +141,8 @@ void TelemetryServer::handle() {
       _rxBuf.trim();
       if (_rxBuf.length()) _handleCommand(_rxBuf);
       _rxBuf = "";
-    } else if (_rxBuf.length() < 256) {
-      _rxBuf += c;                     // 防止异常大包
+    } else if (_rxBuf.length() < 1024) {
+      _rxBuf += c;                     // 防止异常大包（AI 配置含人格提示词，给到 1KB）
     }
   }
 
@@ -238,6 +239,15 @@ void TelemetryServer::_handleCommand(const String& line) {
     _ack("set_brightness", true);
   } else if (cmd == "get_anim_list") {   // 列出板端动画（/gifs 下含 manifest.txt 的目录）
     _listAnims();
+  } else if (cmd == "play_anim") {      // 立即播放指定动画（AI function_calling 用）
+    String name = _extractParam(line, "name");
+    if (name.length() > 0 && animMgr.playByName(name)) {
+      appControl.mode = APP_EMOJI;        // 切到表情包模式，保证播放持续显示
+      appControl.modeChanged = true;
+      _ack("play_anim", true);
+    } else {
+      _ack("play_anim", false);
+    }
   } else if (cmd == "put_file_start") {  // 开始接收一个文件（随后发 size 字节裸数据）
     _startPutFile(_extractParam(line, "path"),
                   (uint32_t)_extractParam(line, "size").toInt());
@@ -254,6 +264,11 @@ void TelemetryServer::_handleCommand(const String& line) {
     _uploadActive = false;               // 上传会话结束
     hideBusy();                          // 完成后恢复画面（动画自动重画）
     _ack("reload_anims", true);
+  } else if (cmd == "get_ai_config") {  // 读 AI 基础配置（key 只回掩码）
+    _sendLine("{\"type\":\"ai_config\",\"config\":" + aiConfigToJson() + "}");
+  } else if (cmd == "set_ai_config") {  // 写 AI 基础配置（api_key 为空=保留原 key）
+    bool ok = aiConfigApplyFromJson(line);
+    _ack("set_ai_config", ok);
   } else {
     _ack("unknown", false);
   }
