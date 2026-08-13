@@ -9,19 +9,44 @@
 - Qt Creator（自带 CMake 支持），或任意带 CMake 的工具链
 - 编译器：MinGW / MSVC / GCC / Clang 均可（MSVC 已在 CMake 里加了 `/utf-8`）
 
+## 本机开发环境（Qt / CMake 位置）
+
+当前开发机（Windows）实际使用的工具链，换电脑/重装后按此恢复：
+
+| 组件 | 路径 |
+| --- | --- |
+| Qt 安装根目录 | `D:\QT` |
+| Qt 版本（MinGW 64-bit） | `D:\QT\6.11.1\mingw_64`（含 `bin\qmake.exe`） |
+| Qt Creator Kit | `Desktop Qt 6.11.1 MinGW 64-bit` |
+| MinGW 编译器 | `D:\QT\Tools\mingw1310_64\bin`（`g++.exe`） |
+| CMake | `D:\QT\Tools\CMake_64\bin\cmake.exe` |
+| Qt Creator 构建目录 | `QT\build\Desktop_Qt_6_11_1_MinGW_64_bit-Release` |
+| 可执行文件 | `QT\build\Desktop_Qt_6_11_1_MinGW_64_bit-Release\Esp32TelemetryPanel.exe` |
+
+> 换机器后路径不同：Qt Creator 里重新选 Kit 即可；命令行/打包路径在
+> `pack_release.bat` 顶部用 `QT_PREFIX_OVERRIDE` / `MINGW_BIN_OVERRIDE` / `CMAKE_BIN_OVERRIDE` 覆盖。
+
 ## 编译（Qt Creator）
 
 1. `Qt Creator` → `打开项目` → 选择本目录的 `CMakeLists.txt`
-2. 选择 Kit（例如 `Desktop Qt 6.7.2 MinGW 64-bit`），点 `配置项目`
+2. 选择 Kit（`Desktop Qt 6.11.1 MinGW 64-bit`），点 `配置项目`
 3. 按 `Ctrl+B` 构建，`Ctrl+R` 运行
 
-命令行编译（可选）：
+命令行编译（可选，PowerShell 示例）：
 
-```bash
-mkdir build && cd build
-cmake .. -G "MinGW Makefiles" -DCMAKE_PREFIX_PATH=C:/Qt/6.7.2/mingw_64
-cmake --build .
+```powershell
+# 增量构建（构建目录已存在时）
+cd QT/build/Desktop_Qt_6_11_1_MinGW_64_bit-Release
+& "D:/QT/Tools/CMake_64/bin/cmake.exe" --build . --target Esp32TelemetryPanel -j4
+
+# 首次配置（生成构建目录）
+& "D:/QT/Tools/CMake_64/bin/cmake.exe" -S QT -B QT/build/Desktop_Qt_6_11_1_MinGW_64_bit-Release `
+    -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release `
+    -DCMAKE_PREFIX_PATH="D:/QT/6.11.1/mingw_64" `
+    -DCMAKE_CXX_COMPILER="D:/QT/Tools/mingw1310_64/bin/g++.exe"
 ```
+
+> 一键 Release 打包：双击 `QT/pack_release.bat`（自动定位 Qt/MinGW/CMake，产出免安装 zip）。
 
 ## 使用方法
 
@@ -49,15 +74,18 @@ cmake --build .
 7. 切到 **AI 设置** 页面，可修改板端 AI 基础配置（存 `/ai_config.json`，重启不丢）：
    - **启用 AI 功能** 开关、**模型商**（目前仅 DeepSeek）、**API 地址**（默认 `https://api.deepseek.com`）、
      **模型**（`deepseek-chat` / `deepseek-reasoner`，可手动输入）、**API Key**（密码框，留空 = 不修改板端已有 Key）、
-     **AI 人格/系统提示词**；点 **保存到板子** 即写回板端。
+     **AI 人格/系统提示词**；点页面右下角 **保存** 按钮即写回板端。
    - 板端 **不把 API Key 明文回传**，界面只显示掩码（如 `sk-****xxxx`）。
 8. 切到 **AI 对话** 页面，可和板子的 AI 助手聊天（**对话由上位机直接 HTTPS 调 DeepSeek**）：
-   - **API Key 自动使用板端保存的 Key**（Key 存在板子 `/ai_config.json`，`get_ai_config` 回传明文，
-     上位机日志对含 Key 的包已打码；如需临时换 Key 可在顶部输入框覆盖，留空即用板端 Key）。
-     模型自动同步自板端 AI 配置（也可在 AI 设置页改）。
-   - 输入消息回车发送。AI 判定需要配表情包时，会通过 **function_calling** 调用 `play_emoji` 工具，
-     上位机解析出表情包名后发 `play_anim` 命令让板子立即播放；对话区会显示 `🎬 工具 play_emoji(xxx) — 已发送到板子`，
-     板子回 ack 后再追加 `🎬 板子 已开始播放：xxx`。每次成功回复后会在气泡下方显示**总耗时**（含工具调用轮次）。
+   - **API Key 只使用板端保存的 Key**（Key 存在板子 `/ai_config.json`，`get_ai_config` 回传明文，
+     上位机日志对含 Key 的包已打码；聊天页不再提供临时填 Key 的输入框）。模型自动同步自板端 AI 配置
+     （也可在 AI 设置页改）。
+   - 底部为 **web 聊天风格输入框**：Enter 发送、Shift+Enter 换行（支持多行自动增高）。
+   - AI 回复期间，顶部模型名 `deepseek` 右侧显示 **●●● 正在思考**（点点动画），回复完成后自动消失。
+   - AI 判定需要配表情包时，会通过 **function_calling** 调用 `play_emoji` 工具，
+     上位机解析出表情包名后发 `play_anim` 命令让板子立即播放。**内部工具调用过程不再展示在对话区**
+     （成功播放无提示；参数无效/板子未连接/播放失败等异常才以红色提示显示）。
+     每次成功回复后会在气泡下方显示**总耗时**（含工具调用轮次）。
    - 板端可用表情包列表（连接后自动拉取）会注入 AI 的 system prompt，保证 AI 调用时名称准确。
    - 想测 function_calling，可在 **AI 设置** 页把人设写成引导语，例如：
      “你是这台表情包播放器的小助手，用户提到情绪/动作/需求时，主动调用 play_emoji 播放合适表情包。”

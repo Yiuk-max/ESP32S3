@@ -7,7 +7,6 @@
 #include <QHBoxLayout>
 #include <QFormLayout>
 #include <QLabel>
-#include <QCheckBox>
 #include <QComboBox>
 #include <QLineEdit>
 #include <QPlainTextEdit>
@@ -21,12 +20,8 @@ QWidget* MainWindow::buildAiPage() {
     QWidget* page = new QWidget(this);
     QVBoxLayout* v = new QVBoxLayout(page);
 
-    QGroupBox* box = new QGroupBox("AI 基础配置（存板端 /ai_config.json）", page);
+    QGroupBox* box = new QGroupBox("AI 基础配置", page);
     QVBoxLayout* bv = new QVBoxLayout(box);
-
-    // ---- 总开关 ----
-    m_aiEnabled = new QCheckBox("启用 AI 功能", box);
-    bv->addWidget(m_aiEnabled);
 
     // ---- 模型商 / API 地址 / 模型 / API Key ----
     QFormLayout* f = new QFormLayout;
@@ -63,24 +58,22 @@ QWidget* MainWindow::buildAiPage() {
 
     v->addWidget(box);
 
-    // ---- 保存 ----
+    // ---- 保存（右下角）----
+    v->addStretch(1);   // 把保存行推到页面底部
     QHBoxLayout* h = new QHBoxLayout;
-    m_aiSaveBtn = new QPushButton("保存到板子", page);
-    m_aiSaveBtn->setEnabled(false);
-    h->addWidget(m_aiSaveBtn);
     m_aiStatus = new QLabel("未连接：连接后在此修改 AI 配置", page);
     m_aiStatus->setWordWrap(true);
     h->addWidget(m_aiStatus, 1);
+    m_aiSaveBtn = new QPushButton("保存", page);
+    m_aiSaveBtn->setEnabled(false);
+    h->addWidget(m_aiSaveBtn);
     v->addLayout(h);
-
-    v->addStretch(1);
     return page;
 }
 
 // AI 设置页：回读板端配置填充到界面
 void MainWindow::onAiConfigReceived(const AiConfigData& cfg) {
     if (!cfg.valid) return;
-    m_aiEnabled->setChecked(cfg.enabled);
 
     const int vi = m_aiVendor->findData(cfg.vendor);
     if (vi >= 0) m_aiVendor->setCurrentIndex(vi);
@@ -98,13 +91,11 @@ void MainWindow::onAiConfigReceived(const AiConfigData& cfg) {
     m_aiKeyState->setText(cfg.apiKeySet
         ? QStringLiteral("板端已设置 Key：%1（输入新 Key 并保存可覆盖）").arg(cfg.apiKeyMasked)
         : QStringLiteral("板端未设置 API Key"));
-    m_aiPrompt->setPlainText(cfg.systemPrompt);
-    m_aiStatus->setText(QStringLiteral("已加载板端配置（enabled=%1）")
-                            .arg(cfg.enabled ? QStringLiteral("开") : QStringLiteral("关")));
-
-    // 同步到 AI 对话页：API 地址/模型/人格提示词/总开关 + 明文 Key（聊天页直接用）
+        m_aiPrompt->setPlainText(cfg.systemPrompt);
+    m_aiStatus->setText("✓ 已读取板端配置");   // 连接后回读完成，替换掉旧状态文案
+    // 同步到 AI 对话页：API 地址/模型/人格提示词 + 明文 Key（聊天页直接用）
     if (m_chatPage)
-        m_chatPage->applyAiConfig(cfg.baseUrl, cfg.model, cfg.systemPrompt, cfg.enabled, cfg.apiKey);
+        m_chatPage->applyAiConfig(cfg.baseUrl, cfg.model, cfg.systemPrompt, true, cfg.apiKey);
 }
 
 // AI 设置页：保存到板子
@@ -123,6 +114,6 @@ void MainWindow::onAiSaveClicked() {
         m_aiStatus->setText("API 地址或模型不能为空");
         return;
     }
-    m_aiStatus->setText("正在保存到板子...");
-    m_client->setAiConfig(m_aiEnabled->isChecked(), vendor, baseUrl, model, apiKey, prompt);
+    m_aiStatus->setText("保存中...");
+    m_client->setAiConfig(true, vendor, baseUrl, model, apiKey, prompt);   // AI 功能默认开启
 }

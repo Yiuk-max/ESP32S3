@@ -18,6 +18,8 @@ class QListWidget;
 class QComboBox;
 class QSlider;
 class QCheckBox;
+class QVBoxLayout;
+class QResizeEvent;
 class ChatPage;
 
 // 主面板：连接控制 + 四块状态显示（基本状态 / 内存 / 存储 / 网络）+ 通信日志
@@ -25,6 +27,12 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
     explicit MainWindow(QWidget* parent = nullptr);
+
+    // 全局右上角 toast 弹窗（error=true 红色，否则绿色）
+    void showToast(const QString& text, bool error = false);
+
+protected:
+    void resizeEvent(QResizeEvent* e) override;   // toast 跟随窗口尺寸
 
 private slots:
     void onConnectClicked();
@@ -66,6 +74,7 @@ private:
     void setConnState(const QString& text, const QString& color);
     void setControlEnabled(bool en);      // 控制页控件随连接状态启用/禁用
     QString toolsDir() const;             // 构建目录下的 tools/ 路径(run.bat 所在)
+    void adjustToastGeometry();
 
     static QString formatBytes(quint64 v);
     static QString formatRate(quint64 bps);
@@ -141,7 +150,6 @@ private:
     bool    m_previewFallback = false;  // 是否已尝试根目录直放帧
 
     // AI 设置页
-    QCheckBox*      m_aiEnabled = nullptr;   // AI 功能总开关
     QComboBox*      m_aiVendor = nullptr;    // 模型商（目前仅 deepseek）
     QLineEdit*      m_aiBaseUrl = nullptr;   // API 地址
     QComboBox*      m_aiModel = nullptr;     // 模型名
@@ -153,4 +161,8 @@ private:
 
     // AI 对话页
     ChatPage* m_chatPage = nullptr;
+
+    // 全局右上角 toast 弹窗（挂在主窗口上，可覆盖 tab 栏区域）
+    QWidget*     m_toastHost = nullptr;
+    QVBoxLayout* m_toastLay = nullptr;
 };

@@ -29,6 +29,7 @@
 #include <QListWidget>
 #include <QCheckBox>
 #include <QCoreApplication>
+#include <QResizeEvent>
 
 MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent)
@@ -80,6 +81,21 @@ MainWindow::MainWindow(QWidget* parent)
     tabs->addTab(buildGifPage(), QStringLiteral("表情包管理"));
     tabs->addTab(buildAiPage(), QStringLiteral("AI 设置"));
     tabs->addTab(buildChatPage(), QStringLiteral("AI 对话"));
+    // 顶部标签：选中态加蓝色下划线 + 浅蓝底，避免与页面内容混淆
+    tabs->setStyleSheet(QStringLiteral(R"(
+        QTabBar::tab {
+            background: transparent; color: #55555c;
+            padding: 8px 16px; margin-right: 2px;
+            border: none; border-bottom: 2px solid transparent;
+            font-size: 13px;
+        }
+        QTabBar::tab:selected {
+            color: #1f6feb; border-bottom: 2px solid #1f6feb;
+            background: rgba(31, 111, 235, 0.10); font-weight: 600;
+        }
+        QTabBar::tab:hover:!selected { color: #333333; background: rgba(0, 0, 0, 0.05); }
+        QTabWidget::pane { border: none; }
+    )"));
     root->addWidget(tabs);
     setCentralWidget(central);
 
@@ -130,6 +146,8 @@ MainWindow::MainWindow(QWidget* parent)
 
     // AI 对话页：板端动画列表同步给聊天页（注入 system prompt，供 AI 准确调用 play_emoji）
     connect(m_client, &TelemetryClient::animListReceived, m_chatPage, &ChatPage::onBoardAnimList);
+    // AI 对话页：右上角 toast（未连接等）统一由主窗口显示
+    connect(m_chatPage, &ChatPage::toastRequested, this, &MainWindow::showToast);
 
     // 运行时长本地走秒（两次状态之间也连续走动）
     QTimer* upTimer = new QTimer(this);
@@ -140,6 +158,16 @@ MainWindow::MainWindow(QWidget* parent)
         }
     });
     upTimer->start(1000);
+
+    // ---- 全局右上角 toast 弹窗（挂在主窗口上，可覆盖 tab 栏区域） ----
+    m_toastHost = new QWidget(this);
+    m_toastHost->setObjectName("toastHost");
+    m_toastHost->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_toastHost->hide();
+    m_toastLay = new QVBoxLayout(m_toastHost);
+    m_toastLay->setContentsMargins(0, 0, 0, 0);
+    m_toastLay->setSpacing(8);
+    m_toastLay->setAlignment(Qt::AlignTop | Qt::AlignRight);
 
     setConnState("未连接", "#888888");
     onLog(QStringLiteral("就绪：输入板子 IP 后点击“连接”（默认端口 %1）").arg(m_portSpin->value()));
@@ -287,15 +315,13 @@ void MainWindow::onClientConnected() {
     m_client->requestAnimList();
 
     // AI 设置页：启用控件并读取板端配置
-    m_aiEnabled->setEnabled(true);
     m_aiVendor->setEnabled(true);
     m_aiBaseUrl->setEnabled(true);
     m_aiModel->setEnabled(true);
     m_aiApiKey->setEnabled(true);
     m_aiPrompt->setEnabled(true);
     m_aiSaveBtn->setEnabled(true);
-    m_aiStatus->setText("已连接，正在读取板端 AI 配置...");
-    m_client->requestAiConfig();
+    m_client->requestAiConfig();   // 回读板端配置（状态栏不再显示过渡文案）
 }
 
 void MainWindow::onClientDisconnected() {
@@ -321,7 +347,6 @@ void MainWindow::onClientDisconnected() {
     m_animStatus->setText("未连接");
 
     // AI 设置页复位
-    m_aiEnabled->setEnabled(false);
     m_aiVendor->setEnabled(false);
     m_aiBaseUrl->setEnabled(false);
     m_aiModel->setEnabled(false);
@@ -460,10 +485,10 @@ void MainWindow::onCommandAcked(const QString& cmd, bool ok) {
     // AI 配置：保存成功后回读确认（含新 Key 掩码）
     if (cmd == "set_ai_config") {
         if (ok) {
-            m_aiStatus->setText("✓ AI 配置已保存到板子");
+            m_aiStatus->setText("✓ 已保存");
             m_client->requestAiConfig();
         } else {
-            m_aiStatus->setText("✗ AI 配置保存失败");
+            m_aiStatus->setText("✗ 保存失败");
         }
         return;
     }
@@ -523,6 +548,45 @@ void MainWindow::setControlEnabled(bool en) {
     m_modeEmoji->setEnabled(en);
     m_modeClock->setEnabled(en);
     m_brightnessSlider->setEnabled(en);
+}
+
+// ---------------------------------------------------------------
+// 全局右上角 toast：横长条、小圆角；error=红色，否则绿色；约 3 秒后自动移除
+// ---------------------------------------------------------------
+void MainWindow::showToast(const QString& text, bool error) {
+    if (!m_toastHost) return;
+    QLabel* lbl = new QLabel(text, m_toastHost);
+    lbl->setWordWrap(true);
+    lbl->setFixedHeight(42);
+    lbl->setAttribute(Qt::WA_TransparentForMouseEvents);
+    lbl->setStyleSheet(error
+        ? QStringLiteral("background:#dc2626;color:#ffffff;border-radius:8px;padding:0 16px;font-size:13px;")
+        : QStringLiteral("background:#16a34a;color:#ffffff;border-radius:8px;padding:0 16px;font-size:13px;"));
+    m_toastLay->addWidget(lbl);
+    m_toastHost->show();
+    adjustToastGeometry();
+
+    QTimer::singleShot(2800, lbl, [this, lbl]() {
+        m_toastLay->removeWidget(lbl);
+        lbl->deleteLater();
+        adjustToastGeometry();
+        if (m_toastLay->count() == 0) m_toastHost->hide();
+    });
+}
+
+// 钉在程序窗口最右上角；窗口尺寸变化时跟随
+void MainWindow::adjustToastGeometry() {
+    if (!m_toastHost) return;
+    const int margin = 12;
+    const int w = 360;
+    const int n = m_toastLay->count();
+    const int h = n > 0 ? n * 42 + (n - 1) * m_toastLay->spacing() : 0;
+    m_toastHost->setGeometry(width() - w - margin, margin, w, h);
+}
+
+void MainWindow::resizeEvent(QResizeEvent* e) {
+    QMainWindow::resizeEvent(e);
+    adjustToastGeometry();
 }
 
 // ---------------------------------------------------------------

@@ -51,8 +51,8 @@ QWidget* MainWindow::buildControlPage() {
     modeLay->addWidget(m_modeEmoji);
     modeLay->addWidget(m_modeClock);
 
-    // ---- 背光亮度（调低可减少背光电流与整板发热）----
-    QGroupBox* brightBox = new QGroupBox("背光亮度（调低可减少发热）", page);
+    // ---- 背光亮度 ----
+    QGroupBox* brightBox = new QGroupBox("背光亮度", page);
     QVBoxLayout* brightLay = new QVBoxLayout(brightBox);
     QHBoxLayout* brightRow = new QHBoxLayout;
     m_brightnessSlider = new QSlider(Qt::Horizontal, brightBox);
@@ -82,7 +82,6 @@ QWidget* MainWindow::buildControlPage() {
     m_logFreqCombo->addItem(QStringLiteral("10 秒"), 10000);
     m_logFreqCombo->setCurrentIndex(4);   // 默认 3 秒
     freqLay->addWidget(m_logFreqCombo);
-    freqLay->addWidget(new QLabel(QStringLiteral("上传期间会自动暂停轮询，避免干扰文件传输"), freqBox), 1);
     freqBox->setMaximumWidth(600);
 
     // ---- 指令结果 ----

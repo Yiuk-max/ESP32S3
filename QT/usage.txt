@@ -43,10 +43,24 @@ cmake --build .
      生成 `manifest.txt` 和帧序列，然后通过 TCP 上传到板子 SD 卡并热加载；
 
 
-   - 点 **删除选中** 删除板端某个动画目录；
+      - 点 **删除选中** 删除板端某个动画目录；
    - 点 **重命名** 修改板端动画的文件夹名（只允许字母/数字/_/-，改名后板子自动重扫）。
    > 上传依赖 Python 3 + Pillow + numpy，安装时务必勾选 *Add Python to PATH*。
    > 编译后 `tools/`（含 `gif_prepare.py` 与 `run.bat`）会自动复制到可执行文件旁。
+7. 切到 **AI 设置** 页面，可修改板端 AI 基础配置（存 `/ai_config.json`，重启不丢）：
+   - **模型商**（目前仅 DeepSeek）、**API 地址**（默认 `https://api.deepseek.com`）、
+     **模型**（`deepseek-chat` / `deepseek-reasoner`，可手动输入）、**API Key**（密码框，留空 = 不修改板端已有 Key）、
+     **AI 人格/系统提示词**；点页面右下角 **保存** 按钮即写回板端。
+   - 板端 **不把 API Key 明文回传**，界面只显示掩码（如 `sk-****xxxx`）。
+8. 切到 **AI 对话** 页面，可和板子的 AI 助手聊天（**对话由上位机直接 HTTPS 调 DeepSeek**）：
+   - **API Key 只使用板端保存的 Key**（Key 存在板子 `/ai_config.json`，`get_ai_config` 回传明文，
+     上位机日志对含 Key 的包已打码）。模型自动同步自板端 AI 配置（也可在 AI 设置页改）。
+   - 底部为 **web 聊天风格输入框**：Enter 发送、Shift+Enter 换行（支持多行自动增高）。
+   - AI 回复期间，顶部模型名 `deepseek` 右侧显示 **●●● 正在思考**（点点动画），回复完成后自动消失。
+   - AI 判定需要配表情包时，会通过 **function_calling** 调用 `play_emoji` 工具，
+     上位机解析出表情包名后发 `play_anim` 命令让板子立即播放。**内部工具调用过程不再展示在对话区**
+     （成功播放无提示；参数无效/板子未连接/播放失败等异常才以红色提示显示）。
+     每次成功回复后会在气泡下方显示**总耗时**（含工具调用轮次）。
 
 ## 打包 / 发布（生成免安装 release）
 
@@ -69,8 +83,20 @@ cmake --build .
 {"cmd":"get_status"}                              // 获取状态
 {"cmd":"set_mode","mode":"auto"}               // 显示模式：auto(轮流)/emoji/clock
 {"cmd":"set_led","style":"rainbow"}            // 灯效：default/rainbow/white_fade/off
+{"cmd":"get_ai_config"}                          // 读 AI 基础配置
+{"cmd":"set_ai_config","enabled":true,"vendor":"deepseek","base_url":"https://api.deepseek.com","model":"deepseek-chat","system_prompt":"..."}
+                                                // 写 AI 配置；api_key 字段缺失/为空=保留板端已有 Key
+{"cmd":"play_anim","name":"happy"}             // 立即播放 /gifs/happy（AI function_calling 用）
 {"cmd":"ping"}                                    // 连通性测试
 ```
+
+板子 → 上位机（AI 配置响应）：
+
+```json
+{"type":"ai_config","config":{"enabled":true,"vendor":"deepseek","base_url":"https://api.deepseek.com","model":"deepseek-chat","api_key":"sk-实际明文Key","api_key_set":true,"api_key_masked":"sk-****xxxx","system_prompt":"..."}}
+```
+
+> `api_key` 为明文（Key 存板子，聊天页直接使用）；上位机日志区对含 Key 的 `ai_config` 包**打码**，不会显示明文。
 
 板子 → 上位机（控制指令确认，一行 JSON）：
 
@@ -130,7 +156,12 @@ cmake --build .
 QT/
 ├── CMakeLists.txt          ← Qt Creator 打开这个（GUI 子系统 + 图标）
 ├── main.cpp                ← 程序入口
-├── MainWindow.h/.cpp       ← 面板 UI（监控页 + 控制页）+ 显示逻辑
+├── MainWindow.h            ← 主窗口类声明（所有成员/槽/控件指针）
+├── MainWindow.cpp          ← 构造函数 + 监控页 + 连接/状态/通用工具 + 全局右上角 toast
+├── MainWindowControlPage.cpp ← 控制页（灯效 / 显示模式 / 亮度）
+├── MainWindowGifPage.cpp   ← 表情包管理页（列表 / 预览 / 上传 / 删除）
+├── MainWindowAiPage.cpp    ← AI 设置页（基础配置读写）
+├── ChatPage.h/.cpp         ← AI 对话页（DeepSeek 聊天 + function_calling → 板子播表情包）
 ├── TelemetryClient.h/.cpp  ← TCP 客户端 + JSON 协议
 ├── tools/                  ← GIF 处理工具（gif_prepare.py + run.bat，构建后自动复制）
 ├── usage.txt               ← 随 release 发布的用户说明

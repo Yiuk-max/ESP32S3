@@ -1,37 +1,140 @@
-Esp32TelemetryPanel - ESP32-S3 遥测面板（Qt 上位机）
-====================================================
+# ESP32-S3 遥测面板（Qt 上位机）
 
-一、功能
-  通过 TCP + JSON 连接 ESP32-S3 板子，每秒刷新：
-  - 板子基本状态（芯片/主频/固件版本/运行时长/显示模式/灯效/IP）
-  - 内存使用（内部堆 + PSRAM）
-  - SD 卡存储
-  - 网络（上/下行速率、信号强度）
-  - 控制：显示模式（自动/表情包/时钟）、背板 RGB 灯效
-  - 表情包管理：列出/预览/删除/重命名板端动画，上传 GIF（自动裁剪缩放生成帧序列）
+连接板子后，以 **TCP + JSON** 每秒获取并显示：
+板子基本状态 / 内存使用 / 存储使用 / 网络使用（上、下行速率）。
 
-二、使用步骤
-  1. 先给板子烧录固件（固件需包含 TelemetryServer 与 AppControl），
-     板子连上 WiFi 热点后，串口日志会打印：
-       [Telemetry] TCP 遥测服务已启动, 端口=9999
-       [Clock] 已连接 xxx, IP=192.168.137.x
-  2. 双击运行本目录的 Esp32TelemetryPanel.exe
-     （纯 GUI 程序，无黑框 cmd 窗口；关闭窗口即正常退出）
-  3. 填板子 IP（Windows 热点下第一块板子一般是 192.168.137.2）和端口 9999，点 连接
-  4. 连接成功后面板每秒自动刷新；下方日志区可看到往返的 JSON
+## 环境要求
 
-三、上传 GIF 依赖（表情包管理页才需要）
-  - Python 3（安装时务必勾选 Add Python to PATH）
-  - Pillow、numpy：  pip install pillow numpy
-  - 板端工具在 tools\ 目录（gif_prepare.py + run.bat），已随程序一起打包
+- Qt **5.15** 或 **Qt 6.x**（需要 `Widgets` + `Network` 两个模块）
+- Qt Creator（自带 CMake 支持），或任意带 CMake 的工具链
+- 编译器：MinGW / MSVC / GCC / Clang 均可（MSVC 已在 CMake 里加了 `/utf-8`）
+## 编译（Qt Creator）
 
-四、本文件夹内容
-  Esp32TelemetryPanel.exe  主程序（GUI，无控制台黑窗）
-  *.dll + platforms\ 等    Qt 运行库（已用 windeployqt 收集，无需另装 Qt）
-  tools\                   GIF 处理工具（gif_prepare.py / run.bat）
-  usage.txt                本说明
+1. `Qt Creator` → `打开项目` → 选择本目录的 `CMakeLists.txt`
+2. 选择 Kit（例如 `Desktop Qt 6.7.2 MinGW 64-bit`），点 `配置项目`
+3. 按 `Ctrl+B` 构建，`Ctrl+R` 运行
 
-五、重新打包
-  源码在 QT\ 目录，双击运行 pack_release.bat 会自动：
-  构建 Release → windeployqt 收集运行库 → 组装到 release\ → 生成 zip
-  （tools\ 里的 GIF 工具也会一起复制进 release\tools\）
+命令行编译（可选）：
+
+```bash
+mkdir build && cd build
+cmake .. -G "MinGW Makefiles" -DCMAKE_PREFIX_PATH=C:/Qt/6.7.2/mingw_64
+cmake --build .
+```
+
+## 使用方法
+
+1. 先给板子烧录固件（固件需包含 `TelemetryServer` 与 `AppControl`，见 `ESP32S3-USB/AnimationPlayer/`），
+   确保板子已连上电脑热点（串口日志会打印 `[Telemetry] TCP 遥测服务已启动, 端口=9999`）。
+2. 从串口日志里看板子 IP（`[Clock] 已连接 -YIUK-, IP=192.168.137.x`）。
+3. 上位机填 **板子 IP**（Windows 热点下第一块板子一般是 `192.168.137.2`）和端口 **9999**，点 `连接`。
+
+   > 程序是 **GUI 子系统**：启动没有黑框 cmd 控制台，关闭窗口即正常退出。
+   > 上传 GIF 时调用 `tools/run.bat` 的 cmd 窗口也会被隐藏（`CREATE_NO_WINDOW`）。
+4. 连接成功后面板每秒自动刷新；下方日志区可看到往返的 JSON。
+5. 切到 **控制** 页面，可点选：
+   - **背板 RGB 灯**：默认（跟随播放画面主题色）/ 彩虹渐变 / 白色渐变（呼吸）/ 关闭
+   - **显示模式**：双模式轮流（表情包 ↔ 时间屏幕）/ 表情包播放 / 时间屏幕
+   点选后立即发送到板子，下方会显示“已应用”或“应用失败”。
+6. 切到 **表情包管理** 页面，可：
+   - 查看板端 `/gifs` 下已装的表情包列表，点选自动下载第一帧预览；
+   - 点 **上传 GIF**：选一个原始 `.gif` → 确认名称 → 上位机自动调用
+     `tools/run.bat`（Python + Pillow + numpy）裁剪缩放到 160×160、降帧去重、
+     生成 `manifest.txt` 和帧序列，然后通过 TCP 上传到板子 SD 卡并热加载；
+
+
+   - 点 **删除选中** 删除板端某个动画目录；
+   - 点 **重命名** 修改板端动画的文件夹名（只允许字母/数字/_/-，改名后板子自动重扫）。
+   > 上传依赖 Python 3 + Pillow + numpy，安装时务必勾选 *Add Python to PATH*。
+   > 编译后 `tools/`（含 `gif_prepare.py` 与 `run.bat`）会自动复制到可执行文件旁。
+
+## 打包 / 发布（生成免安装 release）
+
+双击运行 `pack_release.bat`，自动完成全部打包流程：
+
+1. 自动定位 Qt / MinGW / CMake（找不到时编辑脚本顶部 `QT_PREFIX_OVERRIDE` / `MINGW_BIN_OVERRIDE` / `CMAKE_BIN_OVERRIDE` 手动指定）；
+2. 以 **Release** 模式构建（独立于 Qt Creator 的 Debug 构建目录，互不干扰）；
+3. 用 `windeployqt` 收集 Qt 运行库（DLL + `platforms/` 等插件 + MinGW 编译器运行时）；
+4. 组装到 `release\`：exe + 运行库 + `tools\`（GIF 工具）+ `usage.txt`；
+5. 生成 `release\Esp32TelemetryPanel_v<版本号>.zip`，解压即用（目标机器无需装 Qt）。
+
+> 每次打包会清空 `release\` 重建，避免残留旧文件；
+> 版本号自动从 `CMakeLists.txt` 的 `project(... VERSION 1.0.0)` 读取。
+
+## 通信协议（JSON，按行分隔）
+
+上位机 → 板子（请求）：
+
+```json
+{"cmd":"get_status"}                              // 获取状态
+{"cmd":"set_mode","mode":"auto"}               // 显示模式：auto(轮流)/emoji/clock
+{"cmd":"set_led","style":"rainbow"}            // 灯效：default/rainbow/white_fade/off
+{"cmd":"ping"}                                    // 连通性测试
+```
+
+板子 → 上位机（控制指令确认，一行 JSON）：
+
+```json
+{"type":"ack","cmd":"set_mode","ok":true}
+```
+
+> `ok=false` 表示参数不识别（如 `mode` 写错）。
+
+板子 → 上位机（状态响应，一行 JSON）：
+
+```json
+{
+  "type": "status",
+  "ts": 1720000000,
+  "board": {
+    "chip": "ESP32-S3", "cores": 2, "freq": 240,
+    "fw": "0.9.0", "mode": "auto", "led": "rainbow",
+    "uptime_ms": 123456, "local_ip": "192.168.137.2"
+  },
+  "memory": {
+    "heap_total": 306672, "heap_free": 198000, "heap_min_free": 150000,
+    "psram_total": 8388608, "psram_free": 7000000
+  },
+  "storage": {
+    "ready": true, "total": 16000000000, "used": 2000000000
+  },
+  "network": {
+    "connected": true, "rssi": -45,
+    "upload_bps": 1024, "download_bps": 2048
+  }
+}
+```
+
+字段说明：
+
+| 分组 | 字段 | 含义 |
+| --- | --- | --- |
+| board | chip / cores / freq | 芯片型号 / 核心数 / 主频 MHz |
+| board | fw | 固件版本（`config.h` 的 `FW_VERSION`） |
+| board | mode | 显示模式：`auto`(轮流) / `emoji`(表情包) / `clock`(时间) |
+| board | led | 灯效样式：`default` / `rainbow` / `white_fade` / `off` |
+| board | uptime_ms | 开机运行时长 ms |
+| board | local_ip | 板子本地 IP |
+| memory | heap_total / heap_free / heap_min_free | 堆总量 / 当前空闲 / 历史最小空闲（字节） |
+| memory | psram_total / psram_free | PSRAM 总量 / 空闲（字节） |
+| storage | ready / total / used | SD 卡是否就绪 / 总容量 / 已用（字节） |
+| network | connected / rssi | Wi-Fi 是否在线 / 信号强度 dBm |
+| network | upload_bps | 上行速率（板→上位机），字节/秒 |
+| network | download_bps | 下行速率（上位机→板），字节/秒 |
+
+> 注：上下行速率统计的是**遥测连接自身的流量**（每 1 秒平均），板子其它联网功能较少，可作为实时网络负载参考。
+
+## 文件结构
+
+```
+QT/
+├── CMakeLists.txt          ← Qt Creator 打开这个（GUI 子系统 + 图标）
+├── main.cpp                ← 程序入口
+├── MainWindow.h/.cpp       ← 面板 UI（监控页 + 控制页）+ 显示逻辑
+├── TelemetryClient.h/.cpp  ← TCP 客户端 + JSON 协议
+├── tools/                  ← GIF 处理工具（gif_prepare.py + run.bat，构建后自动复制）
+├── usage.txt               ← 随 release 发布的用户说明
+├── pack_release.bat        ← 一键构建 + 打包免安装 release
+├── release/                ← 打包输出（运行 pack_release.bat 自动生成）
+└── README.md
+```

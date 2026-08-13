@@ -30,6 +30,26 @@ QT/                            # Qt 上位机（Qt Creator 打开 CMakeLists.txt
 - 固件**只能 Arduino IDE 编译**（无 arduino-cli）；依赖 TFT_eSPI / PNGdec / Adafruit_NeoPixel。
 - Qt 用 Qt Creator 打开 `QT/CMakeLists.txt`；发布用 `QT/pack_release.bat`。
 
+### Qt / CMake 位置（本机 Windows）
+
+| 组件 | 路径 |
+| --- | --- |
+| Qt 版本（MinGW 64-bit） | `D:\QT\6.11.1\mingw_64` |
+| Qt Creator Kit | `Desktop Qt 6.11.1 MinGW 64-bit` |
+| MinGW 编译器 | `D:\QT\Tools\mingw1310_64\bin` |
+| CMake | `D:\QT\Tools\CMake_64\bin\cmake.exe` |
+| 构建目录 | `QT/build/Desktop_Qt_6_11_1_MinGW_64_bit-Release` |
+| 可执行文件 | `QT/build/Desktop_Qt_6_11_1_MinGW_64_bit-Release/Esp32TelemetryPanel.exe` |
+
+命令行增量构建（PowerShell）：
+
+```powershell
+cd QT/build/Desktop_Qt_6_11_1_MinGW_64_bit-Release
+& "D:/QT/Tools/CMake_64/bin/cmake.exe" --build . --target Esp32TelemetryPanel -j4
+```
+
+> 冒烟测试：启动 exe 等待数秒无崩溃即通过；退出码 `0xC0000135`(DLL 缺失) 多为 shell 环境 PATH 问题，用 Qt Creator 运行。
+
 ## 4. 固件关键规则（改相关代码必读）
 
 - **屏幕尺寸**：横屏(ROTATION=3)实际 320x172，清屏/布局必须用 `lcd.width()/height()`；用 config 的 `LCD_WIDTH/HEIGHT`（竖屏 172x320）会清屏只清一半、画面偏。

@@ -36,15 +36,15 @@ QWidget* MainWindow::buildGifPage() {
     // ---- 左：动画列表 + 操作按钮 ----
     QWidget* left = new QWidget(page);
     QVBoxLayout* lv = new QVBoxLayout(left);
-    lv->addWidget(new QLabel("板端动画（/gifs）:", left));
+    lv->addWidget(new QLabel("表情包", left));
     m_animList = new QListWidget(left);
     lv->addWidget(m_animList, 1);
 
     QHBoxLayout* btns = new QHBoxLayout;
-    m_refreshBtn = new QPushButton("刷新列表", left);
+    m_refreshBtn = new QPushButton("刷新", left);
     m_uploadBtn  = new QPushButton("上传 GIF", left);
     m_renameBtn  = new QPushButton("重命名", left);
-    m_deleteBtn  = new QPushButton("删除选中", left);
+    m_deleteBtn  = new QPushButton("删除", left);
     m_refreshBtn->setEnabled(false);
     m_uploadBtn->setEnabled(false);
     m_renameBtn->setEnabled(false);
@@ -58,7 +58,7 @@ QWidget* MainWindow::buildGifPage() {
     // ---- 右：预览 + 进度 ----
     QWidget* right = new QWidget(page);
     QVBoxLayout* rv = new QVBoxLayout(right);
-    rv->addWidget(new QLabel("预览（第一帧）:", right));
+    rv->addWidget(new QLabel("预览:", right));
     m_previewLabel = new QLabel("连接板子后点选动画查看预览", right);
     m_previewLabel->setAlignment(Qt::AlignCenter);
     m_previewLabel->setMinimumSize(180, 180);

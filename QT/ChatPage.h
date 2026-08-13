@@ -6,11 +6,14 @@
 #include <QWidget>
 #include <QJsonArray>
 
-class QLineEdit;
 class QPushButton;
 class QTextBrowser;
-class QCheckBox;
+class QTextEdit;
 class QLabel;
+class QToolButton;
+class QMenu;
+class QAction;
+class QActionGroup;
 class QNetworkAccessManager;
 class QNetworkReply;
 class QTimer;
@@ -29,6 +32,11 @@ public:
     void setAvailableAnims(const QStringList& anims);
     // 板子对 play_anim 的确认结果（MainWindow 收到 ack 后转达）
     void notifyPlayAnimResult(bool ok);
+    // 请求主窗口在“程序右上角”弹 toast（error=true 红色，否则绿色）
+    void showToast(const QString& text, bool error = false);
+
+signals:
+    void toastRequested(const QString& text, bool error);   // → MainWindow::showToast
 
 public slots:
     void onBoardAnimList(const QStringList& anims);   // connect(client, animListReceived, ...)
@@ -36,16 +44,18 @@ public slots:
 private slots:
     void onSendClicked();
     void onReplyFinished();
-    void onToggleKeyVisible();
     void onRequestTimeout();   // 单次请求超时兜底（防止网络卡住后界面一直禁用）
 
 private:
+    bool eventFilter(QObject* obj, QEvent* ev) override;  // Enter 发送 / Shift+Enter 换行
+    void appendRichText(const QString& html);   // 追加 HTML 前复位格式，避免样式残留到下一行
     void sendChatRequest();        // 分发：默认走系统 curl，可退回 Qt 网络
     void sendViaCurl();            // 用系统 curl.exe 发送（绕开 Qt HTTPS 收不回的问题）
     void sendViaQtNetwork();       // 原 QNetworkAccessManager 路径
     void processToolCalls(const QJsonObject& message);
     void handleRequestError(const QString& baseMsg, const QByteArray& body);
     void handleResponseBody(const QByteArray& body);   // Qt / curl 共用响应解析
+    void finishReply(QNetworkReply* reply, const QByteArray& body); // 收尾：停表/复位/删除 reply
     void appendMessage(const QString& who, const QString& text);
     void setBusy(bool busy);
     QString formatDuration(qint64 ms) const;
@@ -76,15 +86,21 @@ private:
     QNetworkReply*  m_currentReply = nullptr;
     bool            m_aborting = false;  // 主动取消（清空/超时）时抑制“请求失败”提示
     bool            m_slowWarned = false; // 已提示过“响应较慢”（两段式超时第一段）
+    // 容错：chunked 结束标志（0\r\n\r\n）可能被中间设备吞掉，JSON 闭合即视为响应完整
+    bool            m_earlyDone = false;
+    QByteArray      m_earlyBody;
 
-    // UI
-    QLineEdit*    m_apiKeyEdit = nullptr;
-    QCheckBox*    m_showKeyCheck = nullptr;
-    QCheckBox*    m_proxyCheck = nullptr;   // 使用系统代理（某些网络下直连响应收不回）
-    QCheckBox*    m_useCurlCheck = nullptr; // 用系统 curl 发送（默认开，绕开 Qt HTTPS 问题）
-    QLabel*       m_modelLabel = nullptr;
+    // UI（无临时 API Key 输入框：Key 只从板端读取，避免明文 Key 在 PC 侧被临时输入/暴露）
+    QLabel*       m_modelLabel = nullptr;   // 顶部模型显示（固定 deepseek）
+    QLabel*       m_thinkingLabel = nullptr;// 顶部模型右侧：AI 思考状态（●●● 正在思考）
+    QTimer*       m_thinkTimer = nullptr;   // 思考动画定时器（点点循环）
+    int           m_thinkFrame = 0;         // 思考动画帧
+    QToolButton*  m_moreBtn = nullptr;      // “更多设置”下拉（收纳不常用网络选项）
+    QAction*      m_proxyAction = nullptr;  // 更多设置：使用系统代理
+    QAction*      m_useCurlAction = nullptr;// 更多设置：用系统 curl 发送
+    QActionGroup* m_sslGroup = nullptr;     // 更多设置：TLS 模式（Schannel/关校验/OpenSSL）
     QTextBrowser* m_view = nullptr;
-    QLineEdit*    m_input = nullptr;
+    QTextEdit*    m_input = nullptr;        // 底部多行输入框（web 聊天风格）
     QPushButton*  m_sendBtn = nullptr;
     QPushButton*  m_clearBtn = nullptr;
 
