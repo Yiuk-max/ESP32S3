@@ -321,7 +321,7 @@ void MainWindow::onClientConnected() {
     m_aiApiKey->setEnabled(true);
     m_aiPrompt->setEnabled(true);
     m_aiSaveBtn->setEnabled(true);
-    m_client->requestAiConfig();   // 回读板端配置（状态栏不再显示过渡文案）
+    m_client->requestAiConfig();   // 回读板端配置
 }
 
 void MainWindow::onClientDisconnected() {

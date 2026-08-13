@@ -56,7 +56,7 @@ cd QT/build/Desktop_Qt_6_11_1_MinGW_64_bit-Release
 3. 上位机填 **板子 IP**（Windows 热点下第一块板子一般是 `192.168.137.2`）和端口 **9999**，点 `连接`。
 
    > 程序是 **GUI 子系统**：启动没有黑框 cmd 控制台，关闭窗口即正常退出。
-   > 上传 GIF 时调用 `tools/run.bat` 的 cmd 窗口也会被隐藏（`CREATE_NO_WINDOW`）。
+   > 上传 GIF 时调用的 `cmd` 窗口也会被隐藏。
 4. 连接成功后面板每秒自动刷新；下方日志区可看到往返的 JSON。
 5. 切到 **控制** 页面，可点选：
    - **背板 RGB 灯**：默认（跟随播放画面主题色）/ 彩虹渐变 / 白色渐变（呼吸）/ 关闭
@@ -78,12 +78,12 @@ cd QT/build/Desktop_Qt_6_11_1_MinGW_64_bit-Release
    - 板端 **不把 API Key 明文回传**，界面只显示掩码（如 `sk-****xxxx`）。
 8. 切到 **AI 对话** 页面，可和板子的 AI 助手聊天（**对话由上位机直接 HTTPS 调 DeepSeek**）：
    - **API Key 只使用板端保存的 Key**（Key 存在板子 `/ai_config.json`，`get_ai_config` 回传明文，
-     上位机日志对含 Key 的包已打码；聊天页不再提供临时填 Key 的输入框）。模型自动同步自板端 AI 配置
+     上位机日志对含 Key 的包已打码）。模型自动同步自板端 AI 配置
      （也可在 AI 设置页改）。
    - 底部为 **web 聊天风格输入框**：Enter 发送、Shift+Enter 换行（支持多行自动增高）。
    - AI 回复期间，顶部模型名 `deepseek` 右侧显示 **●●● 正在思考**（点点动画），回复完成后自动消失。
    - AI 判定需要配表情包时，会通过 **function_calling** 调用 `play_emoji` 工具，
-     上位机解析出表情包名后发 `play_anim` 命令让板子立即播放。**内部工具调用过程不再展示在对话区**
+     上位机解析出表情包名后发 `play_anim` 命令让板子立即播放。**内部工具调用不展示在对话区**
      （成功播放无提示；参数无效/板子未连接/播放失败等异常才以红色提示显示）。
      每次成功回复后会在气泡下方显示**总耗时**（含工具调用轮次）。
    - 板端可用表情包列表（连接后自动拉取）会注入 AI 的 system prompt，保证 AI 调用时名称准确。
@@ -95,7 +95,7 @@ cd QT/build/Desktop_Qt_6_11_1_MinGW_64_bit-Release
 双击运行 `pack_release.bat`，自动完成全部打包流程：
 
 1. 自动定位 Qt / MinGW / CMake（找不到时编辑脚本顶部 `QT_PREFIX_OVERRIDE` / `MINGW_BIN_OVERRIDE` / `CMAKE_BIN_OVERRIDE` 手动指定）；
-2. 以 **Release** 模式构建（独立于 Qt Creator 的 Debug 构建目录，互不干扰）；
+2. 以 **Release** 模式构建；
 3. 用 `windeployqt` 收集 Qt 运行库（DLL + `platforms/` 等插件 + MinGW 编译器运行时）；
 4. 组装到 `release\`：exe + 运行库 + `tools\`（GIF 工具）+ `usage.txt`；
 5. 生成 `release\Esp32TelemetryPanel_v<版本号>.zip`，解压即用（目标机器无需装 Qt）。

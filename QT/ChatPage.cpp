@@ -24,7 +24,6 @@
 #include <QNetworkRequest>
 #include <QNetworkReply>
 #include <QSslConfiguration>
-#include <QSslSocket>
 #include <QSslError>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -52,11 +51,9 @@ ChatPage::ChatPage(TelemetryClient* client, QWidget* parent)
     , m_client(client)
 {
     m_net = new QNetworkAccessManager(this);
-    m_net->setProxy(QNetworkProxy::NoProxy);   // 默认直连（可在页面上切“使用系统代理”)
-    // 注意：不再用 manager 的 finished 统一分发，改为每个 QNetworkReply 单独 connect
-    // （这样 readyRead 提前完成时可安全 disconnect，避免依赖 abort→finished 的时序）
+    m_net->setProxy(QNetworkProxy::NoProxy);   // 固定直连
 
-    // 单次请求超时兜底：网络卡住时也能恢复界面（防止“思考中”卡死）
+    // 单次请求超时兜底：网络卡住时也能恢复界面
     m_reqTimer = new QTimer(this);
     m_reqTimer->setSingleShot(true);
     connect(m_reqTimer, &QTimer::timeout, this, &ChatPage::onRequestTimeout);
@@ -108,16 +105,9 @@ ChatPage::ChatPage(TelemetryClient* client, QWidget* parent)
     m_moreBtn->setCursor(Qt::PointingHandCursor);
     QMenu* moreMenu = new QMenu(m_moreBtn);
     moreMenu->setObjectName("chatMoreMenu");
-    m_proxyAction = moreMenu->addAction("使用系统代理");
-    m_proxyAction->setCheckable(true);
-    m_proxyAction->setToolTip("某些网络环境（代理/VPN/TUN）下直连能发但响应收不回，切换后可能就通了");
-    connect(m_proxyAction, &QAction::toggled, this, [this](bool on) {
-        m_net->setProxy(on ? QNetworkProxy() : QNetworkProxy::NoProxy);
-        appendMessage("系统", on ? "已切换为系统代理模式" : "已切换为直连模式");
-    });
     m_useCurlAction = moreMenu->addAction("用系统 curl 发送");
     m_useCurlAction->setCheckable(true);
-    m_useCurlAction->setToolTip("默认 Qt 原生网络（gzip/HTTP2 问题已修复）；仍异常时可勾选改用系统 curl 兜底");
+    m_useCurlAction->setToolTip("默认 Qt 原生网络；仍异常时可勾选改用系统 curl 兜底");
     moreMenu->addSeparator();
     m_sslGroup = new QActionGroup(this);
     const auto addSslAction = [this, moreMenu](const QString& label, int mode, bool checked) {
@@ -129,7 +119,6 @@ ChatPage::ChatPage(TelemetryClient* client, QWidget* parent)
     };
     addSslAction("TLS：Qt 原生（Schannel）", 0, true);
     addSslAction("TLS：关闭证书校验（诊断）", 1, false);
-    addSslAction("TLS：OpenSSL 后端", 2, false);
     m_moreBtn->setMenu(moreMenu);
     headerLayout->addWidget(m_moreBtn);
 
@@ -281,7 +270,7 @@ ChatPage::ChatPage(TelemetryClient* client, QWidget* parent)
         m_toolRound = 0;
         m_view->clear();
         setBusy(false);
-        appendMessage("系统", "对话已清空");
+        showToast("对话已清空");   // 右上角通知
     });
 
     // Enter 发送 / Shift+Enter 换行
@@ -310,7 +299,7 @@ void ChatPage::onBoardAnimList(const QStringList& anims) {
 }
 
 void ChatPage::notifyPlayAnimResult(bool ok) {
-    // 播放成功属内部工具执行结果，不再在聊天区展示；仅失败时提示（红色）
+    // 仅失败时提示（红色）
     if (!ok)
         appendMessage("⚠️ 板子", QStringLiteral("播放失败：板端没有“%1”这个动画").arg(m_lastPlayAnim));
 }
@@ -328,11 +317,11 @@ void ChatPage::onSendClicked() {
         return;
     }
     if (m_aiKey.trimmed().isEmpty()) {
-        appendMessage("系统", "板端还没有 API Key：请到「AI 设置」页填写并保存，聊天页会自动使用");
+        appendMessage("提示", "板端还没有 API Key：请到「AI 设置」页填写并保存，聊天页会自动使用");
         return;
     }
     if (m_model.isEmpty()) {
-        appendMessage("系统", "模型未配置，可在“AI 设置”页填写模型后重新连接板子");
+        appendMessage("提示", "模型未配置，可在“AI 设置”页填写模型后重新连接板子");
         return;
     }
 
@@ -364,24 +353,11 @@ void ChatPage::sendViaQtNetwork() {
     req["tools"] = buildTools();
     req["tool_choice"] = "auto";
 
-    // Key：只使用板端「AI 设置」页保存的明文 Key（无临时覆盖输入框）
+    // Key：只使用板端「AI 设置」页保存的明文 Key
     const QString key = m_aiKey;
-
-    // TLS 模式（“更多设置”里选择）：0=Qt 原生(Schannel)  1=关闭证书校验(诊断)  2=OpenSSL 后端
+    // TLS 模式（“更多设置”里选择）：0=Qt 原生(Schannel，默认)  1=关闭证书校验(诊断)
     const int sslMode = (m_sslGroup && m_sslGroup->checkedAction())
                             ? m_sslGroup->checkedAction()->data().toInt() : 0;
-    if (sslMode == 2) {
-        static bool applied = false;
-        if (!applied) {
-            const QStringList backends = QSslSocket::availableBackends();
-            appendMessage("系统", QStringLiteral("可用 TLS 后端：%1").arg(backends.join(", ")));
-            if (backends.contains("openssl"))
-                QSslSocket::setActiveBackend("openssl");
-            else
-                appendMessage("系统", "未找到 OpenSSL 后端，无法切换（需将 libssl-3-x64.dll / libcrypto-3-x64.dll 放到 exe 旁）");
-            applied = true;
-        }
-    }
 
     QNetworkRequest rq(apiEndpoint());
     rq.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
@@ -392,12 +368,9 @@ void ChatPage::sendViaQtNetwork() {
         cfg.setOcspStaplingEnabled(false);
         rq.setSslConfiguration(cfg);
     }
-    // 关键修复（已实测）：Qt 默认会发 Accept-Encoding: gzip，本网络环境下中间设备会把
-    // gzip 响应/Content-Length 改坏，Qt 解压永远等不满而超时（curl 默认不带此头所以秒回）。
-    // 强制 identity（不压缩），Qt 原生网络即恢复正常。
+    // 强制不压缩：gzip 响应经中间设备可能被改坏，导致 Qt 等不满而超时
     rq.setRawHeader("Accept-Encoding", "identity");
-    // 某些网络（尤其国内经 NAT/运营商/中间设备）对 HTTP/2 响应回程不稳定：
-    // 请求能到达 API（后台有 tokens 消耗）但响应传不回来，强制 HTTP/1.1 规避。
+    // 强制 HTTP/1.1：HTTP/2 响应经中间设备可能传不回来（请求能到但响应收不到）
     rq.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
 #if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
     rq.setTransferTimeout(120000);   // 给足时间；实际由两段式 QTimer（30s+60s）控制取消
@@ -406,8 +379,7 @@ void ChatPage::sendViaQtNetwork() {
     connect(m_currentReply, &QNetworkReply::finished, this, &ChatPage::onReplyFinished);
     connect(m_currentReply, &QNetworkReply::readyRead, this, [this]() {
         if (!m_currentReply) return;
-        // 容错：chunked 响应可能被中间设备吞掉结束标志（0\r\n\r\n），Qt 会一直等 finished。
-        // 只要已收到的数据本身就是完整 JSON（结尾闭合），响应即已完整，提前完成。
+        // 容错：已收到的数据若是完整闭合的 JSON，视为响应已完成，提前收尾
         const qint64 avail = m_currentReply->bytesAvailable();
         const QByteArray all = m_currentReply->peek(avail);
         QJsonParseError pe;
@@ -416,7 +388,7 @@ void ChatPage::sendViaQtNetwork() {
             QNetworkReply* done = m_currentReply;
             m_earlyBody = done->readAll();
             m_earlyDone = true;
-            // 不再依赖 abort→finished 的时序：先断开 finished，再 abort 释放底层连接，直接手动完成
+            // 先断开 finished 再 abort，直接手动完成（不依赖 abort→finished 时序）
             disconnect(done, &QNetworkReply::finished, this, &ChatPage::onReplyFinished);
             done->abort();
             finishReply(done, m_earlyBody);
@@ -425,8 +397,7 @@ void ChatPage::sendViaQtNetwork() {
     m_reqTimer->start(30000);      // 第一段 30s：只提示“响应较慢”，不取消
 }
 
-// 用系统 curl.exe 发送（绕开 Qt HTTPS 收不回的问题）：请求体写临时文件，
-// curl 读 @file，stdout 即响应 body，完成后清理临时文件
+// 用系统 curl.exe 发送：请求体写临时文件，curl 读 @file，stdout 即响应 body
 void ChatPage::sendViaCurl() {
     m_slowWarned = false;
     QJsonObject req;
@@ -445,7 +416,7 @@ void ChatPage::sendViaCurl() {
         QStringLiteral("curl"));
 #endif
     if (curl.isEmpty()) {
-        appendMessage("系统", "未找到 curl，请在「更多设置」里取消勾选“用系统 curl 发送”");
+        appendMessage("提示", "未找到 curl，请在「更多设置」里取消勾选“用系统 curl 发送”");
         setBusy(false);
         return;
     }
@@ -608,7 +579,7 @@ void ChatPage::handleResponseBody(const QByteArray& body) {
     }
     const QJsonArray choices = root.value("choices").toArray();
     if (choices.isEmpty()) {
-        appendMessage("系统", "模型未返回任何内容");
+        appendMessage("提示", "模型未返回任何内容");
         setBusy(false);
         return;
     }
@@ -662,7 +633,6 @@ void ChatPage::processToolCalls(const QJsonObject& message) {
                 m_lastPlayAnim = name;
                 m_client->playAnimation(name);
                 result = "已发送播放指令给板子: " + name;
-                // 内部工具调用（成功）不再写入聊天区展示给用户
             }
         } else {
             result = "未知工具: " + fname;
@@ -675,7 +645,7 @@ void ChatPage::processToolCalls(const QJsonObject& message) {
 
     // 防无限连环调用：单条消息最多连续 3 轮工具
     if (++m_toolRound >= 3) {
-        appendMessage("系统", "工具调用轮次过多，已停止");
+        appendMessage("提示", "工具调用轮次过多，已停止");
         setBusy(false);
         return;
     }
@@ -690,7 +660,8 @@ void ChatPage::appendMessage(const QString& who, const QString& text) {
     esc.replace('\n', "<br>");
 
     // 气泡化：用户消息右对齐（蓝）、AI 消息左对齐（灰），圆角 + 底部小尾巴方向区分；
-    // 系统/工具提示用居中小条；消息间上下 margin 拉开呼吸感。
+    // 居中小条分两类：who=="系统" 或 "⚠..."=错误（红色）；who=="提示"=普通信息（灰色）。
+    // 注意：信息类提示务必用“提示”，不要用“系统”，否则会被当成错误标红。
     QString html;
     if (who == "我") {
         html = QStringLiteral(
@@ -754,7 +725,7 @@ void ChatPage::onRequestTimeout() {
     if (!m_slowWarned) {
         m_slowWarned = true;
         m_reqTimer->start(60000);
-        appendMessage("系统", "响应较慢，仍在等待（已等 30 秒，最多再等 60 秒）...");
+        appendMessage("提示", "响应较慢，仍在等待（已等 30 秒，最多再等 60 秒）...");
         return;
     }
     // 第二段超时：取消前记录已收到多少数据，便于判断“响应在传输中被中断”

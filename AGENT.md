@@ -21,7 +21,7 @@ QT/                            # Qt 上位机（Qt Creator 打开 CMakeLists.txt
 
 ## 2. 工具铁律（危害大，务必遵守）
 
-- **禁止并行调用 `multi_edit`**：曾因此发生文件内容交叉错乱（`config.h` 被覆盖成 `AnimationManager.h`）。一次只调一个，前一个成功再发下一个。
+- **禁止并行调用 `multi_edit`**：曾发生文件内容交叉错乱。一次只调一个，前一个成功再发下一个。
 - 编辑前先 `read_file`；`multi_edit` 报 `string not found` 时**重新读取该文件**再拼 old_string。
 - 大批改动后跑 `view_diff`，警惕“整个文件被替换成另一个文件的内容”。
 
@@ -61,8 +61,8 @@ cd QT/build/Desktop_Qt_6_11_1_MinGW_64_bit-Release
 - **遥测协议**：TCP 9999，`\n` 分隔一行一个 JSON；`_rxBuf` 上限 1024。新增命令要 固件 `_handleCommand` + Qt `TelemetryClient` + 文档（README）三处同步。
 - **JSON 字符串必须转义/还原**：`_extractParam`/`jsonValue` 只支持扁平 `"key":"value"`，读到下一个 `"` 就停，**不支持 `\\"` `\\n` 等转义**。含引号/换行的字段（如 AI 人格提示词）必须用专用转义读写：`AIConfig.cpp` 的 `jsonEscape`/`extractString`、Qt `TelemetryClient` 的 `jsonEscape`（两边配套）。
 - **AI 配置**：存 `/ai_config.json`（`AIConfig.h/.cpp`）。**API Key 只存下位机（用户要求）**；`get_ai_config` 回传**明文 `api_key`**（上位机聊天页直接使用，TelemetryClient 日志对含 Key 的包打码），另带 `api_key_set`/`api_key_masked` 供设置页显示掩码；`set_ai_config` 的 `api_key` 缺失/为空 = 保留原 Key。AI 对话由**上位机** HTTPS 直连 DeepSeek（`ChatPage.h/.cpp`），function_calling（`play_emoji` 工具）已实现：上位机解析工具调用后发 `play_anim` 命令，板端 `AnimationManager::playByName` 按名字切动画并切到表情包模式；板端**右侧 AI 文字显示还没做**，布局已在 `config.h` 预留（`ANIM_DIVIDER_X`）。
-- **删除/新增/重命名重启的真凶是 loopTask 栈溢出，不是看门狗**：`Animation` 含 `frames[256]`（≈4~5KB），`begin()` 排序里 `Animation t = anims[i];` 把 5KB 拷到栈上；loopTask 栈默认仅 **8KB**（core 的 `ARDUINO_LOOP_STACK_SIZE=8192`，可强符号覆盖 `getArduinoLoopTaskStackSize()` 加大）。开机时调用链浅（setup→begin）没事；从 TCP 命令链深处调用（loop→handle→_handleCommand→rename→begin）→ 栈溢出重启（曾实测：删除/新增/重命名必重启，且崩在 begin() 排序这一刻；喂看门狗无效，因为根本不是看门狗）。**大结构体排序禁止栈拷贝，用堆上临时区交换**。
-- **喂看门狗仍要 `delay(10)`**：core 3.x `yield()` 只是 `vPortYield()` 不阻塞；`delay(ms)` = `vTaskDelay(ms/portTICK_PERIOD_MS)`，ESP32 tick 默认 100Hz → **`delay(1)` = `vTaskDelay(0)` 也不阻塞**。loop 任务默认没注册进 WDT（`loopTaskWDTEnabled=false`）。长 SD 操作仍建议 SD 遍历循环里 `delay(10)` 让 core1 空闲任务喂看门狗。
+- **删除/新增/重命名重启 = loopTask 栈溢出（不是看门狗）**：`Animation` 含 `frames[256]`（≈4~5KB），loopTask 栈默认仅 **8KB**（`ARDUINO_LOOP_STACK_SIZE=8192`，可强符号覆盖 `getArduinoLoopTaskStackSize()` 加大）；TCP 命令链深处（loop→handle→_handleCommand→rename→begin）调 `begin()` 排序时 `Animation t = anims[i]` 栈拷贝即溢出重启。**大结构体排序禁止栈拷贝，用堆上临时区交换**。
+- **喂看门狗仍要 `delay(10)`**：core 3.x `yield()` 只是 `vPortYield()` 不阻塞；tick 默认 100Hz，`delay(1)` = `vTaskDelay(0)` 也不阻塞。loop 任务默认没注册进 WDT（`loopTaskWDTEnabled=false`），长 SD 遍历循环里 `delay(10)` 让 core1 空闲任务喂看门狗。
 - **表情包文件操作期间盖全屏提示**：`TelemetryServer::showBusy/hideBusy`（英文，LCD 无中文字库）。删除/重命名/刷新是同步操作，提示必须在 `showBusy()` 里就地画；主循环 `isBusy()` 时 `delay(10)`+return。操作完成后动画由 `update()` 自动重画。
 - **服务端监听**：IP 变化或 WiFi 掉线重连后要 `_server.end()+begin()` 重建监听，否则上位机连不上。
 
