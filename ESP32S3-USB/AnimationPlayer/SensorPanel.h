@@ -37,7 +37,7 @@ class SensorPanel {
 public:
   void applyBatch(const String& json);   // 解析 sensor_batch，更新 4 槽数据
   void clear();                          // 清空全部槽位（显示 --）
-  void draw();                           // 节流增量重绘（脏槽位 + 底栏）
+  void draw();                           // 节流增量重绘（只重绘变化的值区域，静态部分不动）
   void requestFullRedraw();              // 切回本模式时调用：下一帧整屏重画
 
 private:
@@ -50,21 +50,31 @@ private:
     char    sub[40] = {0};               // 附加信息行（UTF-8，可含 ° ·）
     float   history[SENSOR_HISTORY];     // 折线历史（滚动）
     uint16_t points = 0;
-    bool    dirty = false;               // 本帧需要重绘
+    bool    dirty = false;               // 整槽重绘：名称/单位/量程/有效态变化（清整块再全画）
+    bool    valueDirty = false;          // 仅数值/进度条/折线变化：只重绘变化子区域，不闪屏
+    int16_t sparkX[SENSOR_HISTORY] = {0}; // 折线上次绘制点（擦旧画新，避免整块填充闪烁）
+    int16_t sparkY[SENSOR_HISTORY] = {0};
+    uint16_t sparkN = 0;
   };
 
   SensorRow _rows[4];                    // 0=cpu 1=gpu 2=ram 3=disk
   bool      _fullRedraw = true;
+  bool      _bottomDirty = true;         // 底栏需要重绘（首次/整屏重画后为 true）
+  bool      _lastWifiOn = false;         // 上次底栏绘制的 WIFI 状态
+  String    _lastIp;                     // 上次底栏绘制的 IP 文本
 
   static int   _slotIndex(const String& key);      // "cpu/gpu/ram/disk" → 0..3，未知 -1
   void  _pushHistory(SensorRow& r);
   void  _formatValue(char* out, size_t n, float v, const char* unit) const;
 
-  void  _drawFrame();                    // 静态框架（顶栏/分隔线/底栏线）
-  void  _drawCpu();                      // 左 CPU 大面板
-  void  _drawRight(int i);               // 右侧 GPU/RAM/DISK 一块
-  void  _drawBottomBar();                // 底栏（ip/wifi）
-  void  _drawSparkline(int16_t x, int16_t y, int16_t w, int16_t h, const SensorRow& r, uint16_t color);
+  void  _drawFrame();                    // 静态框架（顶栏/分隔线/底栏线，仅整屏重画时画一次）
+  void  _drawCpu();                      // 左 CPU 大面板（整槽重绘）
+  void  _drawCpuValue();                 // 左 CPU：只重绘大字数值/信息行/折线（值变化时）
+  void  _drawRight(int i);               // 右侧 GPU/RAM/DISK 一块（整槽重绘）
+  void  _drawRightValue(int i);          // 右侧一块：只重绘数值行/进度条/折线（值变化时）
+  void  _drawBottomBar(bool wifiOn, const String& ip);  // 底栏（ip/wifi，参数为已缓存状态）
+  void  _updateBottomBar();              // 仅当 ip/wifi 状态变化时才重绘底栏
+  void  _drawSparkline(int16_t x, int16_t y, int16_t w, int16_t h, SensorRow& r, uint16_t color);
   void  _drawSmallText(int16_t x, int16_t y, const char* s, uint16_t color);       // font1 左上角逐字符（支持 °·）
   void  _drawSmallTextCentered(int16_t cx, int16_t y, const char* s, uint16_t color);
   void  _drawBigText(int16_t cx, int16_t cy, const char* s, uint16_t color);       // font2 大字水平居中

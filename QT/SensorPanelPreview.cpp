@@ -59,17 +59,32 @@ QRectF SensorPanelPreview::slotRect(const QString& id) {
 // ---------------------------------------------------------------
 void SensorPanelPreview::setSlotData(const SlotData& d) {
     if (d.id.isEmpty()) return;
-    m_slots.insert(d.id, d);
-    update();
+    // 静态快照：显示内容没变 → 不重绘（数据静止时预览完全不动，零开销）
+    const SlotData prev = m_slots.value(d.id);
+    const bool same = prev.title == d.title
+        && prev.valueText == d.valueText
+        && prev.subText == d.subText
+        && prev.valid == d.valid
+        && prev.minV == d.minV
+        && prev.maxV == d.maxV
+        && qFuzzyCompare(prev.value, d.value);
+    m_slots.insert(d.id, d);          // 缓存最新（含 history，下次变化时用）
+    if (!same) update();
+}
+
+SensorPanelPreview::SlotData SensorPanelPreview::slotData(const QString& id) const {
+    return m_slots.value(id);
 }
 
 void SensorPanelPreview::setStatusBar(const QString& ip, bool wifiConnected) {
+    if (m_ip == ip && m_wifi == wifiConnected) return;   // 没变不重绘
     m_ip = ip;
     m_wifi = wifiConnected;
     update();
 }
 
 void SensorPanelPreview::setSelectedSlot(const QString& id) {
+    if (m_selected == id) return;                        // 没变不重绘
     m_selected = id;
     update();
 }

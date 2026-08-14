@@ -45,9 +45,10 @@ public:
 
     explicit SensorPanelPreview(QWidget* parent = nullptr);
 
-    void setSlotData(const SlotData& d);                 // 更新一个槽
-    void setStatusBar(const QString& ip, bool wifiConnected);  // 底栏 IP + WIFI 连接状态
-    void setSelectedSlot(const QString& id);             // 高亮选中的槽（空 = 取消）
+    void setSlotData(const SlotData& d);                 // 更新一个槽（显示内容没变则不重绘）
+    SlotData slotData(const QString& id) const;          // 读取当前槽数据（静态快照去重用）
+    void setStatusBar(const QString& ip, bool wifiConnected);  // 底栏 IP + WIFI 连接状态（没变不重绘）
+    void setSelectedSlot(const QString& id);             // 高亮选中的槽（空 = 取消，没变不重绘）
 
 signals:
     void slotClicked(const QString& id);                 // 点中某个槽

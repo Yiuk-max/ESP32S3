@@ -249,6 +249,9 @@ void MainWindowSensorPage::onFetchReady(const QList<SensorInfo>& list) {
     setLhmState(true);
 
     const bool defaultsChanged = applyDefaultSlotsIfNeeded();
+    // 预览 = 静态快照（照片），仅展示用：只在手动“刷新列表”/启动初始化/首次填默认槽时
+    // 填充一次数据；推送周期拉取只更新数据与推送，不刷新预览。
+    const bool fillPreview = m_refreshingList || defaultsChanged;
     if (m_refreshingList) {
         m_refreshingList = false;
         rebuildList();
@@ -258,8 +261,10 @@ void MainWindowSensorPage::onFetchReady(const QList<SensorInfo>& list) {
         rebuildList();   // 默认指派改变了列表标记
     }
 
-    refreshAllSlots();
-    updateBottomBar();
+    if (fillPreview) {
+        refreshAllSlots();
+        updateBottomBar();
+    }
     if (m_pushing)
         m_client->sendSensorBatch(currentRows());
 }
@@ -490,6 +495,14 @@ void MainWindowSensorPage::refreshSlot(const QString& slot) {
             d.valueText = formatValue(si.valueNum, si.unit);
             d.subText = deriveSubText(slot, cfg);
         }
+    }
+
+    // 静态快照：显示内容没变 → 不更新预览、不追加折线历史（拿到一次数据后静态保持）
+    const SensorPanelPreview::SlotData prev = m_preview->slotData(slot);
+    if (prev.title == d.title && prev.valueText == d.valueText && prev.subText == d.subText
+        && prev.valid == d.valid && prev.minV == d.minV && prev.maxV == d.maxV
+        && qFuzzyCompare(prev.value, d.value)) {
+        return;
     }
 
     QVector<double>& h = m_history[slot];

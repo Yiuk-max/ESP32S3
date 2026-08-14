@@ -6,6 +6,9 @@
 
 SensorPanel sensorPanel;   // 全局实例定义
 
+// 槽位默认名（未指派/未推 n 字段时显示）
+static const char* const SLOT_NAMES[4] = { "CPU LOAD", "GPU", "RAM", "DISK" };
+
 static int smallTextWidth(const char* s);   // 前置声明（小号文字宽度，含 °· 自绘图元）
 
 // 截断显示名到 maxChars（GLCD font1 6px/字）。ASCII 名直接截断；
@@ -91,22 +94,36 @@ void SensorPanel::applyBatch(const String& json) {
     int idx = _slotIndex(key);
     if (idx >= 0 && val.length() > 0) {
       SensorRow& r = _rows[idx];
+      const float nv = val.toFloat();
+      const bool  wasValid = r.valid;
+
+      char newUnit[4] = {0}, newName[20] = {0}, newSub[40] = {0};
+      strncpy(newUnit, unit.c_str(), sizeof(newUnit) - 1);
+      strncpy(newName, name.c_str(), sizeof(newName) - 1);
+      strncpy(newSub, sub.c_str(), sizeof(newSub) - 1);
+      float nmin = minS.toFloat(), nmax = maxS.toFloat();
+      if (nmax <= nmin) nmax = nmin + 1;              // 防除零（进度条/折线）
+
+      // 逐字段对比，决定重绘范围：
+      //   名称/单位/量程/有效态变化 → 整槽重绘；仅数值/附加信息变化 → 只重绘值区域
+      const bool nameCh  = strcmp(r.name, newName) != 0;
+      const bool unitCh  = strcmp(r.unit, newUnit) != 0;
+      const bool subCh   = strcmp(r.sub,  newSub)  != 0;
+      const bool rangeCh = fabsf(nmin - r.minV) > 0.001f || fabsf(nmax - r.maxV) > 0.001f;
+      const bool valCh   = fabsf(nv - r.value) > 0.0001f;
+
       r.valid = true;
-      r.value = val.toFloat();
-      r.unit[0] = 0;                                // 先清空，防止上次的残留
-      strncpy(r.unit, unit.c_str(), sizeof(r.unit) - 1);
-      r.unit[sizeof(r.unit) - 1] = 0;
-      r.name[0] = 0;
-      strncpy(r.name, name.c_str(), sizeof(r.name) - 1);
-      r.name[sizeof(r.name) - 1] = 0;
-      r.minV = minS.toFloat();
-      r.maxV = maxS.toFloat();
-      if (r.maxV <= r.minV) r.maxV = r.minV + 1;     // 防除零（进度条/折线）
-      r.sub[0] = 0;
-      strncpy(r.sub, sub.c_str(), sizeof(r.sub) - 1);
-      r.sub[sizeof(r.sub) - 1] = 0;
+      r.value = nv;
+      memcpy(r.unit, newUnit, sizeof newUnit);
+      memcpy(r.name, newName, sizeof newName);
+      memcpy(r.sub,  newSub,  sizeof newSub);
+      r.minV = nmin;
+      r.maxV = nmax;
+
       _pushHistory(r);
-      r.dirty = true;
+
+      if (nameCh || unitCh || rangeCh || !wasValid)  r.dirty = true;      // 整槽重绘
+      else if (valCh || subCh)                       r.valueDirty = true; // 只重绘值区
       seen[idx] = true;
     }
     pos = oe + 1;
@@ -164,24 +181,36 @@ void SensorPanel::_formatValue(char* out, size_t n, float v, const char* unit) c
 // ---------------------------------------------------------------------------
 // 重绘入口：主循环每 SENSOR_UPDATE_MS 调用一次
 //   - 整屏重画（切回本模式/首次）：画框架 + 全部槽位
-//   - 增量：只重画 dirty 槽位 + 底栏（ip/wifi 每帧刷新）
+//   - 增量：只重画变化的部分 —— 名称/单位/量程/有效态变化 → 整槽；
+//           仅数值/附加信息变化 → 只重绘值区域（大字/进度条/折线）；
+//           底栏 ip/wifi 状态没变则完全不动。
+//   顶栏、底栏、传感器名等静态内容设置完后不再重画 → 不再整屏频闪。
 // ---------------------------------------------------------------------------
 void SensorPanel::draw() {
   if (_fullRedraw) {
     _fullRedraw = false;
     lcd.fillScreen(SENSOR_BG_RGB565);
     _drawFrame();
-    for (int k = 0; k < 4; k++) _rows[k].dirty = true;
+    for (int k = 0; k < 4; k++) {
+      _rows[k].dirty = true;
+      _rows[k].valueDirty = false;
+    }
+    _bottomDirty = true;
   }
 
   for (int k = 0; k < 4; k++) {
-    if (_rows[k].dirty) {
+    if (_rows[k].dirty) {                 // 整槽变化：名称/单位/量程/有效态
       _rows[k].dirty = false;
+      _rows[k].valueDirty = false;
       if (k == 0) _drawCpu();
       else        _drawRight(k);
+    } else if (_rows[k].valueDirty) {     // 仅数值变化：只重绘值区域（不闪屏）
+      _rows[k].valueDirty = false;
+      if (k == 0) _drawCpuValue();
+      else        _drawRightValue(k);
     }
   }
-  _drawBottomBar();   // 便宜：每帧刷新 ip/wifi 状态
+  _updateBottomBar();   // 底栏状态没变就不重绘
 }
 
 void SensorPanel::requestFullRedraw() {
@@ -214,7 +243,7 @@ void SensorPanel::_drawCpu() {
 
   // 标题（已指派时显示上位机推的传感器名，未指派/未到数据显示默认 CPU LOAD）
   char title[20];
-  capName(title, sizeof title, r.name[0] ? r.name : "CPU LOAD", SP_NAME_MAX_CPU);
+  capName(title, sizeof title, r.name[0] ? r.name : SLOT_NAMES[0], SP_NAME_MAX_CPU);
   lcd.drawTextTopLeft(title, 6, 21, 1, SENSOR_ACCENT_RGB565, 1);
 
   // 大字数值（font2 12pt ×2 ≈ 32px 高，垂直中心 y=59）
@@ -226,7 +255,29 @@ void SensorPanel::_drawCpu() {
   // 信息行（附加信息，支持 ° ·）
   _drawSmallTextCentered(SP_CPU_W / 2, 95, r.valid ? r.sub : "--", SENSOR_DIM_RGB565);
 
-  // 底部折线
+  // 底部折线（整槽重绘：先铺面板底色，再擦旧画新）
+  lcd.fillRect(6, 112, 94, 38, SENSOR_SPARK_BG_RGB565);
+  _drawSparkline(6, 112, 94, 38, r, SENSOR_ACCENT_RGB565);
+}
+
+// ---------------------------------------------------------------------------
+// 左 CPU 值变化增量：只重绘大字数值带、信息行、折线（标题/框架不动 → 不闪屏）
+// ---------------------------------------------------------------------------
+void SensorPanel::_drawCpuValue() {
+  SensorRow& r = _rows[0];
+
+  // 大字数值带（y 42..75，font2×2 ≈ 32px 高）：清掉旧文本再画（标题 y=21、信息行 y=95 不动）
+  lcd.fillRect(0, 42, SP_CPU_W, 34, SENSOR_BG_RGB565);
+  char vtxt[16];
+  if (r.valid) _formatValue(vtxt, sizeof vtxt, r.value, r.unit);
+  else strcpy(vtxt, "--");
+  _drawBigText(SP_CPU_W / 2, 59, vtxt, SENSOR_TEXT_RGB565);
+
+  // 信息行（附加信息，偶尔变：如温度）
+  lcd.fillRect(0, 91, SP_CPU_W, 12, SENSOR_BG_RGB565);
+  _drawSmallTextCentered(SP_CPU_W / 2, 95, r.valid ? r.sub : "--", SENSOR_DIM_RGB565);
+
+  // 底部折线：擦旧画新
   _drawSparkline(6, 112, 94, 38, r, SENSOR_ACCENT_RGB565);
 }
 
@@ -234,7 +285,6 @@ void SensorPanel::_drawCpu() {
 // 右侧一块：名称/数值 一行 + 进度条(末端小趋势线) 一行
 // ---------------------------------------------------------------------------
 void SensorPanel::_drawRight(int i) {
-  static const char* names[4] = { "CPU LOAD", "GPU", "RAM", "DISK" };
   SensorRow& r = _rows[i];
   const int16_t top = SP_SLOT_Y0 + (i - 1) * SP_SLOT_GAP;   // i=1,2,3 → 20/71/122
 
@@ -243,7 +293,7 @@ void SensorPanel::_drawRight(int i) {
 
   // 第一行：名称在左（已指派显示传感器名，截断防挤到右侧数值），数值+附加信息在右（font1 7px，行高 15 → 文字 y=top+4）
   char title[20];
-  capName(title, sizeof title, r.name[0] ? r.name : names[i], SP_NAME_MAX_SIDE);
+  capName(title, sizeof title, r.name[0] ? r.name : SLOT_NAMES[i], SP_NAME_MAX_SIDE);
   lcd.drawTextTopLeft(title, SP_SLOT_X, top + 4, 1, SENSOR_TEXT_RGB565, 1);
 
   char line[56];
@@ -268,34 +318,89 @@ void SensorPanel::_drawRight(int i) {
   if (ratio > 0.0f)
     lcd.fillRect(SP_SLOT_X, barY, (int16_t)((SP_SLOT_W - 48) * ratio), 3, SENSOR_ACCENT_RGB565);
 
-  // 末端小趋势线
+  // 末端小趋势线（整槽重绘：先铺面板底色，再擦旧画新）
+  lcd.fillRect(SP_SLOT_X + SP_SLOT_W - 42, top + 14, 42, 12, SENSOR_SPARK_BG_RGB565);
   _drawSparkline(SP_SLOT_X + SP_SLOT_W - 42, top + 14, 42, 12, r, SENSOR_ACCENT_RGB565);
 }
 
 // ---------------------------------------------------------------------------
-// 底栏：IP（中）/ WIFI 连接状态（右）
+// 右侧一块值变化增量：只重绘第一行（名称+数值）与进度条、小折线（不整块清空 → 不闪屏）
 // ---------------------------------------------------------------------------
-void SensorPanel::_drawBottomBar() {
+void SensorPanel::_drawRightValue(int i) {
+  SensorRow& r = _rows[i];
+  const int16_t top = SP_SLOT_Y0 + (i - 1) * SP_SLOT_GAP;   // i=1,2,3 → 20/71/122
+
+  // 第一行（y top+2..top+13）：名称+数值+附加信息整行重画（名称相同，重画无感）
+  lcd.fillRect(SP_SLOT_X, top + 2, SP_SLOT_W, 12, SENSOR_BG_RGB565);
+  char title[20];
+  capName(title, sizeof title, r.name[0] ? r.name : SLOT_NAMES[i], SP_NAME_MAX_SIDE);
+  lcd.drawTextTopLeft(title, SP_SLOT_X, top + 4, 1, SENSOR_TEXT_RGB565, 1);
+
+  char line[56];
+  if (r.valid) {
+    char vtxt[16];
+    _formatValue(vtxt, sizeof vtxt, r.value, r.unit);
+    snprintf(line, sizeof line, "%s   %s", vtxt, r.sub);
+  } else {
+    strcpy(line, "--");
+  }
+  _drawSmallText(SP_RIGHT_EDGE - smallTextWidth(line), top + 4, line, SENSOR_TEXT_RGB565);
+
+  // 第二行：进度条（宽 164，右端留 48 给趋势线）
+  float ratio = 0.0f;
+  if (r.valid && r.maxV > r.minV) {
+    ratio = (r.value - r.minV) / (r.maxV - r.minV);
+    if (ratio < 0.0f) ratio = 0.0f;
+    if (ratio > 1.0f) ratio = 1.0f;
+  }
+  const int16_t barY = top + 19;
+  lcd.fillRect(SP_SLOT_X, barY, SP_SLOT_W - 48, 3, SENSOR_BAR_BG_RGB565);
+  if (ratio > 0.0f)
+    lcd.fillRect(SP_SLOT_X, barY, (int16_t)((SP_SLOT_W - 48) * ratio), 3, SENSOR_ACCENT_RGB565);
+
+  // 末端小趋势线：擦旧画新
+  _drawSparkline(SP_SLOT_X + SP_SLOT_W - 42, top + 14, 42, 12, r, SENSOR_ACCENT_RGB565);
+}
+
+// ---------------------------------------------------------------------------
+// 底栏：IP（中）/ WIFI 连接状态（右）。只在状态变化时由 _updateBottomBar 调用
+// ---------------------------------------------------------------------------
+void SensorPanel::_drawBottomBar(bool on, const String& ip) {
   lcd.fillRect(0, SP_BOTTOM_Y + 1, lcd.width(), lcd.height() - SP_BOTTOM_Y - 1, SENSOR_TOP_BG_RGB565);
   const int16_t ty = SP_BOTTOM_Y + 4;
 
   // IP 居中（未联网显示 --）
-  String ip = (WiFi.status() == WL_CONNECTED) ? WiFi.localIP().toString() : "--";
   _drawSmallTextCentered(lcd.width() / 2, ty, ip.c_str(), SENSOR_DIM_RGB565);
 
   // WIFI 连接状态（右上角，绿色=已联网）
-  const bool on = (WiFi.status() == WL_CONNECTED);
   const char* ws = on ? "WIFI CONNECTED" : "WIFI DISCONNECTED";
   const uint16_t c = on ? SENSOR_GREEN_RGB565 : SENSOR_WIFI_OFF_RGB565;
   _drawSmallText(SP_TAG_RIGHT - smallTextWidth(ws), ty, ws, c);
 }
 
+// 底栏状态检测：IP/WIFI 都没变 → 不重绘（设置完后底栏固定，不再每帧闪）
+void SensorPanel::_updateBottomBar() {
+  const bool  on = (WiFi.status() == WL_CONNECTED);
+  const String ip = on ? WiFi.localIP().toString() : "--";
+  if (!_bottomDirty && on == _lastWifiOn && ip == _lastIp) return;
+  _bottomDirty = false;
+  _lastWifiOn = on;
+  _lastIp = ip;
+  _drawBottomBar(on, ip);
+}
+
 // ---------------------------------------------------------------------------
-// 折线图：按量程 [minV,maxV] 归一化，取最近 (w+1) 个点连折线
+// 折线图：按量程 [minV,maxV] 归一化，取最近 (w+1) 个点连折线。
+// 先按上次保存的点把旧线段擦成面板底色，再画新线段（无整块 fillRect，避免闪烁）。
+// 整槽重绘路径在调用前已铺好面板底色（SENSOR_SPARK_BG_RGB565）。
 // ---------------------------------------------------------------------------
 void SensorPanel::_drawSparkline(int16_t x, int16_t y, int16_t w, int16_t h,
-                                 const SensorRow& r, uint16_t color) {
-  lcd.fillRect(x, y, w, h, SENSOR_SPARK_BG_RGB565);
+                                 SensorRow& r, uint16_t color) {
+  // 擦掉上次的折线（用面板底色重画旧线段）
+  for (uint16_t k = 1; k < r.sparkN; k++)
+    lcd.drawLine(r.sparkX[k - 1], r.sparkY[k - 1], r.sparkX[k], r.sparkY[k], SENSOR_SPARK_BG_RGB565);
+  r.sparkN = 0;
+
   if (r.points < 2) return;
 
   float lo = r.minV < r.maxV ? r.minV : r.maxV;
@@ -304,6 +409,8 @@ void SensorPanel::_drawSparkline(int16_t x, int16_t y, int16_t w, int16_t h,
 
   int start = r.points > (w + 1) ? r.points - (w + 1) : 0;   // 只画最近能放下的点数
   int n = r.points - start;
+  if (n > w + 1) n = w + 1;
+
   int16_t px = x, py = y + h - 1;
   for (int k = 0; k < n; k++) {
     float v = r.history[start + k];
@@ -314,7 +421,10 @@ void SensorPanel::_drawSparkline(int16_t x, int16_t y, int16_t w, int16_t h,
     if (k > 0) lcd.drawLine(px, py, nx, ny, color);
     px = nx;
     py = ny;
+    r.sparkX[k] = nx;
+    r.sparkY[k] = ny;
   }
+  r.sparkN = n;
 }
 
 // ---------------------------------------------------------------------------
