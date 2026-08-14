@@ -39,17 +39,20 @@ QWidget* MainWindow::buildControlPage() {
     // ---- 显示模式 ----
     QGroupBox* modeBox = new QGroupBox("显示模式", page);
     QVBoxLayout* modeLay = new QVBoxLayout(modeBox);
-    m_modeAuto  = new QRadioButton("双模式轮流（表情包 ↔ 时间屏幕）", modeBox);
-    m_modeEmoji = new QRadioButton("表情包轮播", modeBox);
-    m_modeClock = new QRadioButton("时间屏幕", modeBox);
+    m_modeAuto   = new QRadioButton("双模式轮流（表情包 ↔ 时间屏幕）", modeBox);
+    m_modeEmoji  = new QRadioButton("表情包轮播", modeBox);
+    m_modeClock  = new QRadioButton("时间屏幕", modeBox);
+    m_modeSensor = new QRadioButton("传感器面板（需上位机推送数据）", modeBox);
     m_modeClock->setChecked(true);   // 默认时间屏幕（与固件默认一致）
     m_modeGroup = new QButtonGroup(page);
     m_modeGroup->addButton(m_modeAuto,  0);
     m_modeGroup->addButton(m_modeEmoji, 1);
     m_modeGroup->addButton(m_modeClock, 2);
+    m_modeGroup->addButton(m_modeSensor, 3);
     modeLay->addWidget(m_modeAuto);
     modeLay->addWidget(m_modeEmoji);
     modeLay->addWidget(m_modeClock);
+    modeLay->addWidget(m_modeSensor);
 
     // ---- 背光亮度 ----
     QGroupBox* brightBox = new QGroupBox("背光亮度", page);
@@ -114,8 +117,8 @@ void MainWindow::onModeClicked(int id) {
         onLog(QStringLiteral("[控制] 未连接，无法设置显示模式"));
         return;
     }
-    static const char* modes[] = {"auto", "emoji", "clock"};
-    if (id < 0 || id > 2) return;
+    static const char* modes[] = {"auto", "emoji", "clock", "sensor"};
+    if (id < 0 || id > 3) return;
     m_client->setDisplayMode(QString::fromLatin1(modes[id]));
 }
 

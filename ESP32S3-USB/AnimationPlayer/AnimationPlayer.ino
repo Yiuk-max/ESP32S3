@@ -26,6 +26,7 @@
 #include "AppControl.h"
 #include "SettingsManager.h"
 #include "AIConfig.h"
+#include "SensorPanel.h"
 
 // 覆盖核心默认的 loopTask 栈大小（weak 符号，本强符号优先；默认仅 8KB）。
 // SD 文件操作/重扫可能从 TCP 命令链深处调用（loop→handle→_handleCommand→
@@ -92,11 +93,12 @@ static void ledUpdate() {
 }
 #endif
 
-// ---------- 模式轮换：表情包 ↔ 时间屏幕 ----------
+// ---------- 模式轮换：表情包 ↔ 时间屏幕（+ 传感器面板单独模式）----------
 static bool     clockEnabled = false;   // 时间屏幕是否可用（联网+校时成功才为 true）
-static uint8_t  appMode = 0;            // 0=表情包, 1=时间屏幕
+static uint8_t  appMode = 0;            // 0=表情包, 1=时间屏幕, 2=传感器面板
 static uint32_t modeStartMs = 0;        // 当前模式开始时刻
 static uint32_t lastClockDraw = 0;      // 时钟上次重绘时刻
+static uint32_t lastSensorDraw = 0;     // 传感器面板上次重绘时刻
 
 // ---------- 启动失败：LCD 显示错误并停机 ----------
 static void fatal(const char* line1, const char* line2 = nullptr) {
@@ -219,6 +221,20 @@ static void switchToClock() {
   Serial.println("[Main] 切换到时间屏幕");
 }
 
+// 传感器面板：单独模式（不参与轮换），进入时整屏重画一帧
+static void switchToSensor() {
+  if (appMode == 2) return;
+  appMode = 2;
+  modeStartMs = millis();
+  lastClockDraw = 0;
+  lcd.fillScreen(FRAME_BG_RGB565);
+  sensorPanel.requestFullRedraw();   // 下一帧 draw() 整屏画框架+全部槽位
+#if USE_STATUS_LED
+  ledPlayMode = false;             // 灯效走“非播放”（呼吸/按灯效样式）
+#endif
+  Serial.println("[Main] 切换到传感器面板");
+}
+
 // 表情包播放时底部叠一行 IP（联网但还没连上位机时显示，连上后自动消失——
 // 和时钟屏同一行为）。表情包在左边面板，IP 也叠在左面板底部，
 // 避免压到右侧分隔线与未来的 AI 文字区。动画每帧整屏重画会盖掉它，
@@ -280,6 +296,8 @@ void loop() {
       animMgr.lockPlayback = false;                 // 解锁：恢复普通轮播
       if (appControl.mode == APP_CLOCK) {
         switchToClock();                            // 原模式=时间屏幕 → 回时钟
+      } else if (appControl.mode == APP_SENSOR) {
+        switchToSensor();                           // 原模式=传感器面板 → 回传感器
       } else {
         switchToEmoji();                            // auto/emoji → 回表情包轮播
         if (appControl.mode == APP_AUTO) modeStartMs = millis();  // auto：重新开始一轮轮换
@@ -317,6 +335,14 @@ void loop() {
           // 无网：时间屏幕不可用，自动降级播表情包（避免白屏提示）
           switchToEmoji();
           updateEmoji();
+        }
+        break;
+
+      case APP_SENSOR:               // 只显示传感器面板（单独模式，需上位机手动切换）
+        switchToSensor();
+        if (now - lastSensorDraw >= SENSOR_UPDATE_MS) {
+          lastSensorDraw = now;
+          sensorPanel.draw();
         }
         break;
 

@@ -60,7 +60,7 @@ cd QT/build/Desktop_Qt_6_11_1_MinGW_64_bit-Release
 4. 连接成功后面板每秒自动刷新；下方日志区可看到往返的 JSON。
 5. 切到 **控制** 页面，可点选：
    - **背板 RGB 灯**：默认（跟随播放画面主题色）/ 彩虹渐变 / 白色渐变（呼吸）/ 关闭
-   - **显示模式**：时间屏幕（**默认**）/ 表情包轮播 / 双模式轮流（表情包 ↔ 时间屏幕）
+   - **显示模式**：时间屏幕（**默认**）/ 表情包轮播 / 双模式轮流（表情包 ↔ 时间屏幕）/ 传感器面板（单独模式，需在“传感器面板”页推送数据）
    点选后立即发送到板子，下方会显示“已应用”或“应用失败”。
 6. 切到 **表情包管理** 页面，可：
    - 查看板端 `/gifs` 下已装的表情包列表，点选自动下载第一帧预览；
@@ -91,6 +91,19 @@ cd QT/build/Desktop_Qt_6_11_1_MinGW_64_bit-Release
    - 板端可用表情包列表（连接后自动拉取）会注入 AI 的 system prompt，保证 AI 调用时名称准确。
    - 想测 function_calling，可在 **AI 设置** 页把人设写成引导语，例如：
      “你是这台表情包播放器的小助手，用户提到情绪/动作/需求时，主动调用 play_emoji 播放合适表情包。”
+9. 切到 **传感器面板** 页面，可把电脑的硬件实时数据（CPU/GPU/内存/磁盘）推上板子显示：
+   - 前置：本机运行 **Libre Hardware Monitor**（勾选 Start Minimized，默认 http://localhost:8085/data.json）。
+   - 点 **刷新列表** 采集传感器；点右侧预览中的位置（CPU/GPU/RAM/DISK）后，点左侧列表指派传感器到该位置；
+     槽位标题会**显示该传感器名**（按位置宽度截断，与板端一致）。**再次点击已指派项 = 取消指派**
+     （绿色圆圈消失）；同一传感器换位置时自动从原位置移走。不指派会自动填常用默认值（找不到就留空）。
+     每个位置可配进度条量程（LHM 的 Max 或默认 100/105）。
+   - 点 **应用并开始推送**：上位机发 `set_mode sensor` 切到板端传感器面板，然后按所选周期
+     （默认 1s，可 0.5~10s）周期拉取 LHM 并推送 `sensor_batch`。
+   - 板端槽位**按 `k` 键（cpu/gpu/ram/disk）定位**，未在 batch 里的槽位显示 `--`（取消指派后板端自动清空）；
+     传感器暂不可用时该槽跳过推送，板端同样显示 `--`。
+   - 点 **停止** 只停止推送（板子保留上次画面）；点 **清空板端** 发 `sensor_clear` 清空板端槽位
+     （回时钟/表情包等模式需在“控制”页手动切换）。
+   - 底部状态栏与板端一致：IP / WIFI 连接状态。
 
 ## 本地配置（config.json）
 
@@ -135,12 +148,19 @@ cd QT/build/Desktop_Qt_6_11_1_MinGW_64_bit-Release
 
 ```json
 {"cmd":"get_status"}                              // 获取状态
-{"cmd":"set_mode","mode":"auto"}               // 显示模式：auto(轮流)/emoji/clock
+{"cmd":"set_mode","mode":"auto"}               // 显示模式：auto(轮流)/emoji/clock/sensor
 {"cmd":"set_led","style":"rainbow"}            // 灯效：default/rainbow/white_fade/off
 {"cmd":"get_ai_config"}                          // 读 AI 基础配置
 {"cmd":"set_ai_config","enabled":true,"vendor":"deepseek","base_url":"https://api.deepseek.com","model":"deepseek-chat","system_prompt":"..."}
                                                 // 写 AI 配置；api_key 字段缺失/为空=保留板端已有 Key
 {"cmd":"play_anim","name":"happy"}             // 立即播放 /gifs/happy（临时播 10s 后自动切回原模式）
+{"cmd":"sensor_batch","items":[
+    {"k":"cpu","v":65.0,"u":"%","min":0,"max":100,"s":"3.9 GHz · 62°C"},
+    {"k":"gpu","v":77.0,"u":"%","min":0,"max":100,"s":"2.1 W"},
+    {"k":"ram","v":8.4,"u":"GB","min":0,"max":16,"s":"8.4/16GB"},
+    {"k":"disk","v":200.0,"u":"GB","min":0,"max":512,"s":"200/512GB"}
+  ]}                                             // 传感器面板数据；槽位按 k 键定位，未出现的槽位板端自动清空(--)
+{"cmd":"sensor_clear"}                           // 清空板端传感器面板（回原模式需另发 set_mode）
 {"cmd":"ping"}                                    // 连通性测试
 ```
 
@@ -191,7 +211,7 @@ cd QT/build/Desktop_Qt_6_11_1_MinGW_64_bit-Release
 | --- | --- | --- |
 | board | chip / cores / freq | 芯片型号 / 核心数 / 主频 MHz |
 | board | fw | 固件版本（`config.h` 的 `FW_VERSION`） |
-| board | mode | 显示模式：`clock`(时间，默认) / `emoji`(表情包轮播) / `auto`(双模式轮流) |
+| board | mode | 显示模式：`clock`(时间，默认) / `emoji`(表情包轮播) / `auto`(双模式轮流) / `sensor`(传感器面板) |
 | board | led | 灯效样式：`default` / `rainbow` / `white_fade` / `off` |
 | board | uptime_ms | 开机运行时长 ms |
 | board | local_ip | 板子本地 IP |
@@ -216,6 +236,8 @@ QT/
 ├── MainWindowControlPage.cpp ← 控制页（灯效 / 显示模式 / 亮度）
 ├── MainWindowGifPage.cpp   ← 表情包管理页（列表 / 预览 / 播放 / 上传 / 删除）
 ├── MainWindowAiPage.cpp    ← AI 设置页（基础配置读写）
+├── MainWindowSensorPage.cpp ← 传感器面板页（LHM 拉取 + 预览指派 + 周期推送）
+├── SensorPanelPreview.h/.cpp ← 板端传感器面板预览（320x172 逻辑画布，与板端布局一致）
 ├── ChatPage.h/.cpp         ← AI 对话页（DeepSeek 聊天 + function_calling → 板子播表情包）
 ├── TelemetryClient.h/.cpp  ← TCP 客户端 + JSON 协议
 ├── tools/                  ← GIF 处理工具（gif_prepare.py + run.bat，构建后自动复制）

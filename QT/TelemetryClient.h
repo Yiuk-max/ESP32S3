@@ -50,14 +50,16 @@ struct StatusData {
     quint64 sdFree() const    { return sdTotal >= sdUsed      ? sdTotal    - sdUsed     : 0; }
 };
 
-// 传感器面板：一行（与板端 SensorRow 一一对应）
+// 传感器面板：一行（与板端 SensorPanel 的 4 个槽位一一对应）
 struct SensorRowItem {
+    QString key;         // 槽位键: cpu/gpu/ram/disk（板端按此定位，缺槽位不会错位）
     QString name;        // 显示名（板端限制 ≤19 字符，ASCII，禁 \" \n , { }）
     double  value = 0;   // 当前数值
     QString unit;        // 单位（板端限制 ≤3 字符）
     double  minV = 0;    // 进度条量程下限
     double  maxV = 100;  // 进度条量程上限
-    QString additional;  // 附加说明（协议预留，本期留空）
+    QString sub;         // 附加信息行（CPU 槽显示在数值下方，右侧槽显示在数值后；可含 ° ·）
+    QString additional;  // 附加说明（协议预留，暂未使用）
 };
 
 // AI 基础配置（与板端 get_ai_config 的 config 段一一对应；api_key 只回掩码）
@@ -106,7 +108,7 @@ public slots:
     void playAnimation(const QString& name);       // 立即播放指定动画（AI function_calling）
 
     // ---- 传感器面板 ----
-    void sendSensorBatch(const QList<SensorRowItem>& rows);  // 推送 1~5 行传感器数据
+    void sendSensorBatch(const QList<SensorRowItem>& rows);  // 推送 4 槽传感器数据（按 k 键定位）
     void clearSensorPanel();                       // 清空板端传感器行
 
 signals:

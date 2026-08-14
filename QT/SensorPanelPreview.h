@@ -10,8 +10,8 @@
 //   │ 折线图    │ ▓▓▓▓▓▓░░░░░░░░░ + 小趋势线     │
 //   │          │ DISK    41%  238/512GB        │
 //   │          │ ▓▓▓▓▓▓░░░░░░░░░ + 小趋势线     │
-//   ├──────────┴───────────────────────────────┤
-//   │ UPTIME 02:34:56  192.168.1.100  USB 绿   │
+//   ├──────────────────────────────────────────┤
+//   │       192.168.1.100        WIFI 绿       │
 //   └──────────────────────────────────────────┘
 // 四个内容槽（cpu/gpu/ram/disk）可点击选中，发出 slotClicked 供页面指派传感器。
 #pragma once
@@ -46,7 +46,7 @@ public:
     explicit SensorPanelPreview(QWidget* parent = nullptr);
 
     void setSlotData(const SlotData& d);                 // 更新一个槽
-    void setStatusBar(const QString& uptime, const QString& ip, bool usbConnected);
+    void setStatusBar(const QString& ip, bool wifiConnected);  // 底栏 IP + WIFI 连接状态
     void setSelectedSlot(const QString& id);             // 高亮选中的槽（空 = 取消）
 
 signals:
@@ -72,9 +72,8 @@ private:
 
     QMap<QString, SlotData> m_slots;   // 固定四键 cpu/gpu/ram/disk
     QString m_selected;                // 当前选中槽
-    QString m_uptime = QStringLiteral("--:--:--");
     QString m_ip = QStringLiteral("--");
-    bool    m_usb = false;
+    bool    m_wifi = false;            // WIFI 是否已联网（底栏右下角）
 
     // ---- 配色（与板端 M1 固件 RGB565 对应，写固件时照抄） ----
     static const QColor COLOR_BG;         // 背景 0x0000
@@ -83,5 +82,5 @@ private:
     static const QColor COLOR_TEXT;       // 主文字
     static const QColor COLOR_DIM;        // 次要文字
     static const QColor COLOR_ACCENT;     // 强调色（标题/进度条/折线）
-    static const QColor COLOR_GREEN;      // USB 淡绿
+    static const QColor COLOR_GREEN;      // WIFI 淡绿
 };

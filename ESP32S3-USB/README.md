@@ -1,12 +1,15 @@
 # ESP32-S3-LCD-1.47 小屏幕（GIF 播放器 + 时钟）
 
-在 Waveshare **ESP32-S3-LCD-1.47**（172x320 ST7789）上的小桌面屏，两个功能：
+在 Waveshare **ESP32-S3-LCD-1.47**（172x320 ST7789）上的小桌面屏，三个功能：
 
 - **GIF 动画播放**：循环播放 SD 卡里多个 GIF（每个文件夹一个动画，连续播 N 遍后切换，无限循环）
 - **时间屏幕**：联网 NTP 校时，横屏大数字时钟（日期 + 七段数码时间）
+- **传感器面板**：单独模式，由上位机从 LHM（Libre Hardware Monitor）周期推送
+  CPU/GPU/RAM/DISK 数据（大数值 + 进度条 + 趋势折线 + 底栏 IP/WIFI 状态）
 
 > **默认显示模式：时间屏幕。**
 > 开机联网成功后默认只显示时间屏幕（表情包轮播 / 双模式轮流需在上位机“控制”页手动切换）；
+> 传感器面板为**独立模式**：需上位机“传感器面板”页点“应用并开始推送”后自动切过去；
 > 未联网时时间屏幕不可用，自动降级播放表情包。
 
 ## 1. SD 卡布局
@@ -134,7 +137,8 @@ AnimationPlayer/
 ├── AnimationManager.h/.cpp  ← 动画扫描/解析/播放
 ├── ClockManager.h/.cpp      ← 联网校时 / 时间屏幕 / Wi-Fi 保活
 ├── TelemetryServer.h/.cpp   ← TCP+JSON 遥测（Qt 上位机）
-└── AppControl.h/.cpp        ← 运行时可调状态（上位机改模式/灯效）
+├── AppControl.h/.cpp        ← 运行时可调状态（上位机改模式/灯效）
+└── SensorPanel.h/.cpp       ← 传感器面板（APP_SENSOR 单独模式，4 槽渲染）
 ```
 
 ## 5. 常用设置（config.h）
@@ -229,8 +233,14 @@ AnimationPlayer/
 板子基本状态、内存（堆/PSRAM）、SD 卡存储、网络上下行速率。
 
 - 协议：上位机发 `{"cmd":"get_status"}` → 板子返回一行 `type=status` 的 JSON（按 `\n` 分隔）
-  控制：`{"cmd":"set_mode","mode":"auto|emoji|clock"}`、
+  控制：`{"cmd":"set_mode","mode":"auto|emoji|clock|sensor"}`、
   `{"cmd":"set_led","style":"default|rainbow|white_fade|off"}` → 板子回 `type=ack` 确认
+- 传感器面板（Qt“传感器面板”页，需固件含 `SensorPanel`）：
+  - `{"cmd":"set_mode","mode":"sensor"}` → 切到传感器面板单独模式（数据未到时显示 `--`）
+  - `{"cmd":"sensor_batch","items":[{"k":"cpu","v":65,"u":"%","min":0,"max":100,"s":"3.9 GHz · 62°C"},...]}`
+    → 更新对应槽位；**槽位按 `k` 键（cpu/gpu/ram/disk）定位，本次 batch 未出现的槽位自动清空（显示 `--`）**
+  - `{"cmd":"sensor_clear"}` → 清空全部槽位（回默认显示模式需另发 `set_mode`）
+  - 周期：默认每 1s 一推，`SENSOR_UPDATE_MS`(500ms) 节流重绘；每槽保留 `SENSOR_HISTORY`(120) 点折线历史
 - 表情包文件管理（Qt“表情包管理”页）：
   `{"cmd":"get_anim_list"}` 列出动画；`{"cmd":"put_file_start","path":"/gifs/...","size":N}`
   后跟随 N 字节裸数据上传文件；`{"cmd":"get_file","path":"..."}` 下发文件（预览用）；
@@ -252,6 +262,30 @@ AnimationPlayer/
 - 端口：`config.h` 的 `TELEMETRY_PORT`（默认 9999）
 - 版本号：`config.h` 的 `FW_VERSION`（上位机“基本状态”显示）
 - 详细说明见 `QT/README.md`
+
+### 7.1 传感器面板说明（APP_SENSOR 单独模式）
+
+与上位机预览（`SensorPanelPreview`，320x172 逻辑画布）逐像素一致的布局：
+
+```
+┌───────────────────────────────────────────────────────────┐
+│ ESP32 SENSOR PANEL                                        │
+├──────────────┬──────────────┼────────────────────────────┤
+│ CPU LOAD     │              │  GPU  77%   2.1 W          │
+│    65%       │              │  ▓▓▓▓▓▓▓▓░░  ~趋势线~      │
+│ 3.9GHz·62°C  │              │  RAM  …                    │
+│  ~趋势折线~  │              │  DISK …                    │
+├──────────────┴──────────────┴────────────────────────────┤
+│  192.168.137.2                        WIFI CONNECTED     │
+└───────────────────────────────────────────────────────────┘
+```
+
+- **左面板（CPU）**：标题 + font2 大号数值 + 附加信息行（如 `3.9 GHz · 62°C`）+ 底部趋势折线
+- **右侧三槽（GPU/RAM/DISK）**：名称/数值一行 + 进度条（末端小趋势线）一行
+- 槽位标题显示**所指派传感器的名字**（上位机 `sensor_batch` 的 `n` 字段，按槽位宽度截断；未指派显示默认 `CPU LOAD/GPU/RAM/DISK`）
+- **底栏**：IP（中）/ WIFI 连接状态（右，已联网时淡绿）
+- 数据来源：上位机从 LHM 拉取后发 `sensor_batch`；未出现在 batch 的槽位显示 `--`
+- 该模式**不参与** `APP_AUTO` 轮换，需上位机手动切换；临时表情包播完也会自动切回本模式
 
 ## 8. 资源生产流程
 

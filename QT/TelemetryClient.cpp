@@ -159,19 +159,23 @@ void TelemetryClient::playAnimation(const QString& name) {
 // ---------------------------------------------------------------
 // 传感器面板
 // ---------------------------------------------------------------
-// 推送 1~5 行传感器数据：{"cmd":"sensor_batch","items":[{n,v,u,min,max,a},...]}
+// 推送板端 4 槽传感器数据：{"cmd":"sensor_batch","items":[
+//   {"k":"cpu","n":"..","v":..,"u":"..","min":..,"max":..,"s":"..","a":".."}, ...]}
+// 板端按 k 键定位槽位（cpu/gpu/ram/disk），未出现的槽位视为取消指派自动清空。
 void TelemetryClient::sendSensorBatch(const QList<SensorRowItem>& rows) {
     QString j = QStringLiteral("{\"cmd\":\"sensor_batch\",\"items\":[");
     for (int i = 0; i < rows.size(); ++i) {
         if (i) j += ',';
         const SensorRowItem& r = rows.at(i);
-        j += QStringLiteral("{\"n\":\"%1\",\"v\":%2,\"u\":\"%3\",\"min\":%4,\"max\":%5,\"a\":\"%6\"}")
+        j += QStringLiteral("{\"k\":\"%1\",\"n\":\"%2\",\"v\":%3,\"u\":\"%4\","
+                            "\"min\":%5,\"max\":%6,\"s\":\"%7\",\"a\":\"\"}")
+                 .arg(jsonEscape(r.key))
                  .arg(jsonEscape(r.name))
                  .arg(QString::number(r.value, 'g', 4))      // 数字走 QString::number，本地化无关
                  .arg(jsonEscape(r.unit))
                  .arg(QString::number(r.minV, 'g', 4))
                  .arg(QString::number(r.maxV, 'g', 4))
-                 .arg(jsonEscape(r.additional));
+                 .arg(jsonEscape(r.sub));
     }
     j += QStringLiteral("]}");
     sendLine(j);

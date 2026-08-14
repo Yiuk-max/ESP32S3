@@ -414,6 +414,7 @@ void MainWindow::onStatusReceived(const StatusData& s) {
     {
         const QString modeText = s.mode == "emoji" ? "表情包"
                                : s.mode == "clock" ? "时间屏幕"
+                               : s.mode == "sensor" ? "传感器面板"
                                : s.mode == "auto"  ? "双模式轮流" : s.mode;
         m_modeLabel->setText(modeText.isEmpty() ? "--" : modeText);
     }
@@ -478,16 +479,17 @@ void MainWindow::onStatusReceived(const StatusData& s) {
     else if (s.ledStyle == "white_fade") m_ledWhite->setChecked(true);
     else if (s.ledStyle == "off")        m_ledOff->setChecked(true);
     else                                  m_ledDefault->setChecked(true);
-    if      (s.mode == "emoji") m_modeEmoji->setChecked(true);
-    else if (s.mode == "clock") m_modeClock->setChecked(true);
-    else                         m_modeAuto->setChecked(true);
+    if      (s.mode == "emoji")  m_modeEmoji->setChecked(true);
+    else if (s.mode == "clock")  m_modeClock->setChecked(true);
+    else if (s.mode == "sensor") m_modeSensor->setChecked(true);
+    else                          m_modeAuto->setChecked(true);
 
     // 同步控制页亮度滑块为板端实际亮度；
     // 正在拖滑块时跳过，避免 3 秒轮询把滑块拽回去（松手后以用户设置值为准）
     if (!m_brightnessSlider->isSliderDown())
         m_brightnessSlider->setValue(qBound(0, s.brightness, 255));
 
-    // 传感器面板页：底部状态栏（UPTIME / IP / USB）用板端数据
+    // 传感器面板页：底部状态栏（IP / WIFI）用板端数据
     if (m_sensorPage) m_sensorPage->onStatusData(s);
 }
 
@@ -624,6 +626,7 @@ void MainWindow::setControlEnabled(bool en) {
     m_modeAuto->setEnabled(en);
     m_modeEmoji->setEnabled(en);
     m_modeClock->setEnabled(en);
+    m_modeSensor->setEnabled(en);
     m_brightnessSlider->setEnabled(en);
 }
 

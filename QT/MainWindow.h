@@ -136,6 +136,7 @@ private:
     QRadioButton* m_modeAuto = nullptr;
     QRadioButton* m_modeEmoji = nullptr;
     QRadioButton* m_modeClock = nullptr;
+    QRadioButton* m_modeSensor = nullptr;  // 显示模式：传感器面板（单独模式）
     QButtonGroup* m_modeGroup = nullptr;
     QSlider*      m_brightnessSlider = nullptr; // 背光亮度 0~255
     QLabel*       m_brightnessLabel = nullptr;  // 亮度数值/百分比提示

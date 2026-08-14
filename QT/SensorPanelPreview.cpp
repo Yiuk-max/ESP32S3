@@ -63,10 +63,9 @@ void SensorPanelPreview::setSlotData(const SlotData& d) {
     update();
 }
 
-void SensorPanelPreview::setStatusBar(const QString& uptime, const QString& ip, bool usbConnected) {
-    m_uptime = uptime;
+void SensorPanelPreview::setStatusBar(const QString& ip, bool wifiConnected) {
     m_ip = ip;
-    m_usb = usbConnected;
+    m_wifi = wifiConnected;
     update();
 }
 
@@ -166,28 +165,21 @@ void SensorPanelPreview::drawTopBar(QPainter& p) {
     p.setPen(COLOR_DIM);
     p.drawText(QRectF(6, 2, 200, 11), Qt::AlignLeft | Qt::AlignVCenter,
                QStringLiteral("ESP32 SENSOR PANEL"));
-    // 右侧放一个占位小字（板端可改），预览里仅装饰
-    p.drawText(QRectF(LOGICAL_W - 130, 2, 124, 11), Qt::AlignRight | Qt::AlignVCenter,
-               QStringLiteral("CPU / GPU / RAM / DISK"));
 }
 
 void SensorPanelPreview::drawBottomBar(QPainter& p) {
     p.fillRect(QRectF(0, 157, LOGICAL_W, 15), QColor(0x0a, 0x0a, 0x0c));
     p.fillRect(QRectF(0, 157, LOGICAL_W, 1), COLOR_LINE);
     setPainterFont(p, 8);
-    // 左：UPTIME
-    p.setPen(COLOR_TEXT);
-    p.drawText(QRectF(6, 159, 140, 11), Qt::AlignLeft | Qt::AlignVCenter,
-               QStringLiteral("UPTIME  %1").arg(m_uptime));
-    // 中：IP
+    // IP 居中
     p.setPen(COLOR_DIM);
     p.drawText(QRectF(110, 159, 100, 11), Qt::AlignCenter,
                m_ip);
-    // 右：USB（连接时淡绿）
+    // 右：WIFI 连接状态（已联网时淡绿）
     setPainterFont(p, 8, true);
-    p.setPen(m_usb ? COLOR_GREEN : QColor(0x4a, 0x4a, 0x52));
+    p.setPen(m_wifi ? COLOR_GREEN : QColor(0x4a, 0x4a, 0x52));
     p.drawText(QRectF(LOGICAL_W - 130, 159, 124, 11), Qt::AlignRight | Qt::AlignVCenter,
-               m_usb ? QStringLiteral("USB CONNECTED") : QStringLiteral("USB DISCONNECTED"));
+               m_wifi ? QStringLiteral("WIFI CONNECTED") : QStringLiteral("WIFI DISCONNECTED"));
 }
 
 void SensorPanelPreview::drawSlotHighlight(QPainter& p, const QString& id) {
@@ -202,11 +194,11 @@ void SensorPanelPreview::drawSlotHighlight(QPainter& p, const QString& id) {
 void SensorPanelPreview::drawCpuSlot(QPainter& p, const SlotData& d) {
     const QRectF r = slotRect(QStringLiteral("cpu"));
 
-    // 标题
+    // 标题（已指派时显示传感器名，否则默认 CPU LOAD）
     setPainterFont(p, 9, true);
     p.setPen(COLOR_ACCENT);
     p.drawText(QRectF(r.left() + 6, 20, 94, 11), Qt::AlignLeft | Qt::AlignVCenter,
-               QStringLiteral("CPU LOAD"));
+               d.title);
 
     // 大字数值
     setPainterFont(p, 32, true);

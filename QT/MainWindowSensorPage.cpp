@@ -58,15 +58,6 @@ static double toGB(const SensorInfo& s) {
     return s.valueNum;
 }
 
-static QString fmtUptime(quint64 ms) {
-    const quint64 s = ms / 1000;
-    const quint64 h = s / 3600, m = (s % 3600) / 60, sec = s % 60;
-    return QStringLiteral("%1:%2:%3")
-        .arg(h, 2, 10, QLatin1Char('0'))
-        .arg(m, 2, 10, QLatin1Char('0'))
-        .arg(sec, 2, 10, QLatin1Char('0'));
-}
-
 // ---------------------------------------------------------------
 // 构造：UI + 信号
 // ---------------------------------------------------------------
@@ -299,11 +290,33 @@ void MainWindowSensorPage::onListItemClicked(QListWidgetItem* item) {
         updateStatus(QStringLiteral("请先在右侧预览中点击要指派的位置，再点左侧传感器"), QStringLiteral("#e67e22"));
         return;
     }
+
+    // 再次点击已指派到当前槽位的传感器 = 取消指派（槽位清空，绿色圆圈消失）
+    if (m_slotsCfg.value(m_selectedSlot).sensorId == id) {
+        const QString nm = m_slotsCfg.value(m_selectedSlot).sensorName;
+        clearSlot(m_selectedSlot);   // 清配置/历史/刷新预览/保存/重建列表(去掉图标)
+        updateStatus(QStringLiteral("已取消指派：%1 不再显示在 %2").arg(nm, slotTitle(m_selectedSlot)),
+                     QStringLiteral("#e67e22"));
+        if (m_pushing) m_client->sendSensorBatch(currentRows());
+        return;
+    }
+
     for (const SensorInfo& si : m_allSensors) {
         if (si.id == id) {
+            const QString oldId = m_slotsCfg.value(m_selectedSlot).sensorId;   // 目标槽旧指派（去图标用）
+            // 该传感器若已指派到其它槽位，先解除（一个传感器只显示在一个位置）
+            QStringList moveFrom;
+            for (auto it = m_slotsCfg.constBegin(); it != m_slotsCfg.constEnd(); ++it)
+                if (it.key() != m_selectedSlot && it.value().sensorId == id) moveFrom << it.key();
+            for (const QString& t : moveFrom) {
+                m_slotsCfg[t] = SlotCfg();
+                m_history[t].clear();
+                refreshSlot(t);
+            }
             assignSensor(m_selectedSlot, si);
             saveConfig();
             refreshSlot(m_selectedSlot);
+            if (!oldId.isEmpty()) updateItemMark(oldId);   // 旧指派项的圆圈去掉，不残留
             updateItemMark(id);
             updateStatus(QStringLiteral("已把 %1 指派到 %2").arg(si.text, slotTitle(m_selectedSlot)),
                          QStringLiteral("#2ecc71"));
@@ -454,7 +467,16 @@ void MainWindowSensorPage::refreshSlot(const QString& slot) {
     const SlotCfg cfg = m_slotsCfg.value(slot);
     SensorPanelPreview::SlotData d;
     d.id = slot;
-    d.title = slotTitle(slot);
+    // 标题：已指派显示传感器名（按槽位宽度截断，与板端 SP_NAME_MAX_* 一致），未指派显示默认槽名
+    if (cfg.sensorId.isEmpty()) {
+        d.title = slotTitle(slot);
+    } else {
+        QString n = cfg.sensorName.simplified();
+        if (n.isEmpty()) n = slotTitle(slot);
+        const int maxC = (slot == QStringLiteral("cpu")) ? 15 : 12;
+        if (n.size() > maxC) n = n.left(maxC);
+        d.title = n;
+    }
     d.minV = cfg.minV;
     d.maxV = cfg.maxV;
     d.valueText = QStringLiteral("--");
@@ -533,10 +555,10 @@ QString MainWindowSensorPage::deriveSubText(const QString& slot, const SlotCfg& 
 }
 
 void MainWindowSensorPage::updateBottomBar() {
-    if (m_client->isConnected() && m_lastStatus.valid)
-        m_preview->setStatusBar(fmtUptime(m_lastStatus.uptimeMs), m_lastStatus.localIp, true);
-    else
-        m_preview->setStatusBar(QStringLiteral("--:--:--"), QStringLiteral("--"), false);
+    // 右下角 WIFI 状态以板端是否有有效 IP 为准（未联网时 local_ip 为 0.0.0.0）
+    const QString ip = (m_client->isConnected() && m_lastStatus.valid) ? m_lastStatus.localIp : QString();
+    const bool wifi = !ip.isEmpty() && ip != QStringLiteral("0.0.0.0");
+    m_preview->setStatusBar(wifi ? ip : QStringLiteral("--"), wifi);
 }
 
 // ---------------------------------------------------------------
@@ -631,12 +653,23 @@ QList<SensorRowItem> MainWindowSensorPage::currentRows() const {
         const SlotCfg cfg = m_slotsCfg.value(slot);
         if (cfg.sensorId.isEmpty()) continue;
         const SensorInfo si = findSensor(cfg.sensorId);
+        if (si.id.isEmpty()) continue;      // 传感器暂不可用：不推送，板端该槽显示 --
         SensorRowItem r;
+        r.key = slot;                       // 槽位键：板端按此定位，缺槽位不错位
         r.name = cfg.sensorName;
-        r.value = si.id.isEmpty() ? 0.0 : si.valueNum;
-        r.unit = cfg.unit;
+        r.value = si.valueNum;
+        // 配置重载后 cfg.unit 可能为空，回退到 LHM 实时单位
+        r.unit = cfg.unit.isEmpty() ? si.unit : cfg.unit;
         r.minV = cfg.minV;
         r.maxV = cfg.maxV;
+        // 附加信息行（CPU 槽显示在数值下方，右侧槽显示在数值后）
+        QString sub = deriveSubText(slot, cfg);
+        // 板端极简 JSON 解析的防御性清洗：去掉会破坏 items 数组/字符串边界的字符
+        for (QChar& ch : sub) {
+            const ushort u = ch.unicode();
+            if (u == '"' || u == '{' || u == '}' || u == '[' || u == ']') ch = QLatin1Char(' ');
+        }
+        r.sub = sub.simplified();
         rows.append(r);
     }
     return rows;

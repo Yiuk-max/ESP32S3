@@ -47,6 +47,14 @@ void LCDManager::drawVLine(int32_t x, int32_t y, int32_t h, uint16_t color) {
   tft.drawFastVLine(x, y, h, color);
 }
 
+void LCDManager::drawLine(int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint16_t color) {
+  tft.drawLine(x0, y0, x1, y1, color);
+}
+
+void LCDManager::drawPixel(int32_t x, int32_t y, uint16_t color) {
+  tft.drawPixel(x, y, color);
+}
+
 void LCDManager::fillScreen(uint16_t color) {
   tft.fillScreen(color);
 }
@@ -97,6 +105,17 @@ void LCDManager::drawTextAt(const char* s, int16_t cx, int16_t y, uint8_t size, 
   tft.setTextSize(size);
   tft.setTextColor(color);
   tft.drawString(s, cx, y);
+  tft.setTextDatum(TL_DATUM);
+  tft.setTextSize(1);
+}
+
+// 左上对齐文字（传感器面板用）：以 (x,y) 为左上角绘制，不擦背景
+void LCDManager::drawTextTopLeft(const char* s, int16_t x, int16_t y, uint8_t size, uint16_t color, uint8_t font) {
+  tft.setTextDatum(TL_DATUM);
+  tft.setTextFont(font);
+  tft.setTextSize(size);
+  tft.setTextColor(color);
+  tft.drawString(s, x, y);
   tft.setTextDatum(TL_DATUM);
   tft.setTextSize(1);
 }

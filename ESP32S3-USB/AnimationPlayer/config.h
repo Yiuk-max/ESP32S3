@@ -102,7 +102,7 @@
 #define NTP_RESYNC_MS       (60UL * 60 * 1000) // 每 1 小时自动重新校时一次（防长时间漂移）
 
 // ===================== 遥测服务（Qt 上位机）=====================
-#define FW_VERSION     "0.10.0"   // 固件版本（上位机“基本状态”显示）
+#define FW_VERSION     "0.11.0"   // 固件版本（上位机“基本状态”显示）
 #define TELEMETRY_PORT 9999        // TCP 遥测端口（上位机连接用）
 
 // ===================== 模式轮换 =====================
@@ -115,3 +115,23 @@
 // 播满该时长后自动切回原显示模式（不改 appControl.mode）；
 // 播放期间再次触发则重新计时。
 #define TEMP_EMOJI_PLAY_MS 10000   // 临时表情包播放时长(ms)=10s
+
+// ===================== 传感器面板（APP_SENSOR 单独模式）=====================
+// 布局与上位机 SensorPanelPreview（320x172）逐像素一致：
+//   顶栏 | CPU 大面板（标题/大字/信息行/折线）｜右侧 GPU/RAM/DISK（名称/数值/进度条+小折线）| 底栏
+// 该模式为独立模式：不参与 APP_AUTO 轮换，需上位机/串口 set_mode sensor 手动切换。
+// 数据由上位机周期推送 sensor_batch（4 槽按 k 键 cpu/gpu/ram/disk 更新）。
+#define SENSOR_UPDATE_MS   500        // 面板重绘节流(ms)
+#define SENSOR_HISTORY     120        // 每槽折线历史点数上限（CPU 94px 折线取最近 ~94 点）
+
+// 配色（RGB565，与上位机预览的 RGB 色一一对应）
+#define SENSOR_BG_RGB565       0x0000   // 屏幕底色
+#define SENSOR_TOP_BG_RGB565   0x0000   // 顶/底栏底色（与底色一致，0x101014 在 565 下近乎纯黑）
+#define SENSOR_LINE_RGB565     0x294A   // 分隔线（预览 #26262e）
+#define SENSOR_BAR_BG_RGB565   0x2108   // 进度条底色（预览 #1e1e26）
+#define SENSOR_TEXT_RGB565     0xFFFF   // 主文字（预览 #d8d8e0 ≈ 白）
+#define SENSOR_DIM_RGB565      0x7BEF   // 次要文字（预览 #6a6a72）
+#define SENSOR_ACCENT_RGB565   0x07FF   // 强调青（预览 #3ec6e0）
+#define SENSOR_GREEN_RGB565    0x7FE0   // WIFI 连接淡绿（预览 #7de36c）
+#define SENSOR_WIFI_OFF_RGB565 0x4A4A   // WIFI 断开灰（预览 #4a4a52）
+#define SENSOR_SPARK_BG_RGB565 0x10A3   // 折线图底色（预览 #141418）

@@ -54,9 +54,10 @@ static void writeConfig(const String& content) {
 
 static const char* modeToStr(AppMode m) {
   switch (m) {
-    case APP_EMOJI: return "emoji";
-    case APP_CLOCK: return "clock";
-    default:        return "auto";
+    case APP_EMOJI:  return "emoji";
+    case APP_CLOCK:  return "clock";
+    case APP_SENSOR: return "sensor";
+    default:         return "auto";
   }
 }
 
@@ -89,9 +90,10 @@ void settingsInit() {
 
   // ---- 显示模式 ----
   String mode = jsonValue(content, "mode");
-  if      (mode == "emoji") appControl.mode = APP_EMOJI;
-  else if (mode == "clock") appControl.mode = APP_CLOCK;
-  else if (mode == "auto")  appControl.mode = APP_AUTO;
+  if      (mode == "emoji")  appControl.mode = APP_EMOJI;
+  else if (mode == "clock")  appControl.mode = APP_CLOCK;
+  else if (mode == "sensor") appControl.mode = APP_SENSOR;
+  else if (mode == "auto")   appControl.mode = APP_AUTO;
   else {
     Serial.println("[Settings] 配置里 mode 非法，回退默认");
     appControl.mode = APP_CLOCK;   // 新默认 = 时间屏幕

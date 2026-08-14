@@ -72,7 +72,7 @@ private:
     QString deriveSubText(const QString& slot, const SlotCfg& cfg) const;
     void refreshSlot(const QString& slot);      // 用最新 LHM 值刷新一个槽
     void refreshAllSlots();
-    void updateBottomBar();                     // UPTIME / IP / USB 状态栏
+    void updateBottomBar();                     // IP / WIFI 状态栏
     void rebuildList();                          // 重建可指派列表（含已指派标记）
     void updateItemMark(const QString& sensorId); // 更新单个列表项的已指派图标
     QList<SensorRowItem> currentRows() const;    // 推送用（4 槽按序）

@@ -7,9 +7,10 @@
 
 // 主显示模式
 enum AppMode : uint8_t {
-  APP_AUTO  = 0,   // 表情包 ↔ 时间屏幕 轮流（需手动切换，不再默认）
-  APP_EMOJI = 1,   // 只播放表情包（轮播）
-  APP_CLOCK = 2,   // 只显示时间屏幕（默认）
+  APP_AUTO   = 0,   // 表情包 ↔ 时间屏幕 轮流（需手动切换，不再默认）
+  APP_EMOJI  = 1,   // 只播放表情包（轮播）
+  APP_CLOCK  = 2,   // 只显示时间屏幕（默认）
+  APP_SENSOR = 3,   // 只显示传感器面板（单独模式，需上位机 set_mode sensor 手动切换，不参与轮换）
 };
 
 // 背板 RGB 灯样式
@@ -21,7 +22,7 @@ enum LedStyle : uint8_t {
 };
 
 struct AppControl {
-  AppMode  mode        = APP_CLOCK;    // 当前显示模式（默认时间屏幕；表情包轮播/双模式需手动切换）
+  AppMode  mode        = APP_CLOCK;    // 当前显示模式（默认时间屏幕；表情包轮播/双模式/传感器面板需手动切换）
   LedStyle ledStyle    = LED_DEFAULT;  // 当前灯效
   uint8_t  brightness  = LCD_BRIGHTNESS; // 背光亮度 0~255（默认取 config.h，上位机可调）
   bool     modeChanged = false;        // 上位机改了模式（主循环消费后复位）

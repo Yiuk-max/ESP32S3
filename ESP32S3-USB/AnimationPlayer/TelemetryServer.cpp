@@ -10,6 +10,7 @@
 #include "SettingsManager.h"
 #include "AIConfig.h"
 #include "LCDManager.h"
+#include "SensorPanel.h"
 
 TelemetryServer telemetry;   // 全局实例定义
 
@@ -187,12 +188,14 @@ void TelemetryServer::showBusy(const char* msg) {
   Serial.println("[Telemetry] 文件操作: " + String(msg));
 }
 
-// 操作完成/中断：清除提示。画面随后由动画 update() 自动重画（begin() 已重置首帧标志）
+// 操作完成/中断：清除提示。画面随后由动画 update() 自动重画（begin() 已重置首帧标志）；
+// 传感器面板是增量绘制，showBusy 整屏清黑会把静态框架也清掉，故主动请求整屏重画。
 void TelemetryServer::hideBusy() {
   if (!_busy) return;
   _busy = false;
   _busyMsg = "";
   lcd.fillScreen(FRAME_BG_RGB565);
+  if (appControl.mode == APP_SENSOR) sensorPanel.requestFullRedraw();
 }
 
 static void cleanStaleParts();   // 清理残留 .part 半截文件（定义在文件下方，先声明）
@@ -205,12 +208,19 @@ void TelemetryServer::_handleCommand(const String& line) {
     _sendStatus();
   } else if (cmd == "ping") {
     _sendLine("{\"type\":\"pong\"}");
-  } else if (cmd == "set_mode") {          // 显示模式：auto / emoji / clock
+  } else if (cmd == "set_mode") {          // 显示模式：auto / emoji / clock / sensor
     String mode = _extractParam(line, "mode");
     if (mode == "auto")  { appControl.mode = APP_AUTO;  appControl.modeChanged = true; settingsSave(); _ack("set_mode", true); }
     else if (mode == "emoji") { appControl.mode = APP_EMOJI; appControl.modeChanged = true; settingsSave(); _ack("set_mode", true); }
     else if (mode == "clock") { appControl.mode = APP_CLOCK; appControl.modeChanged = true; settingsSave(); _ack("set_mode", true); }
+    else if (mode == "sensor") { appControl.mode = APP_SENSOR; appControl.modeChanged = true; settingsSave(); _ack("set_mode", true); }
     else _ack("set_mode", false);
+  } else if (cmd == "sensor_batch") {     // 传感器面板数据（上位机周期推送，4 槽按 k 键更新）
+    sensorPanel.applyBatch(line);
+    _ack("sensor_batch", true);
+  } else if (cmd == "sensor_clear") {     // 清空板端传感器面板（恢复默认显示模式由上位机另发 set_mode）
+    sensorPanel.clear();
+    _ack("sensor_clear", true);
   } else if (cmd == "set_led") {          // 灯效：default / rainbow / white_fade / off
     String style = _extractParam(line, "style");
     if (style == "default")     { appControl.ledStyle = LED_DEFAULT;    appControl.ledChanged = true; settingsSave(); _ack("set_led", true); }
@@ -521,9 +531,10 @@ void TelemetryServer::_sendStatus() {
   j += FW_VERSION;
   j += "\",\"mode\":\"";
   switch (appControl.mode) {           // 当前显示模式
-    case APP_EMOJI: j += "emoji"; break;
-    case APP_CLOCK: j += "clock"; break;
-    default:        j += "auto";  break;
+    case APP_EMOJI:  j += "emoji"; break;
+    case APP_CLOCK:  j += "clock"; break;
+    case APP_SENSOR: j += "sensor"; break;
+    default:         j += "auto";  break;
   }
   j += "\",\"led\":\"";
   switch (appControl.ledStyle) {       // 当前灯效
