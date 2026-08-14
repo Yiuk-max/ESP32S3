@@ -35,6 +35,7 @@ private:
   void _ack(const String& cmd, bool ok);                       // 回复指令处理结果
 
   // ---- 表情包文件管理（Qt“表情包管理”页用）----
+  void _sendWifiConfig();                        // get_wifi_config（配网页）
   void _listAnims();                             // get_anim_list
   void _startPutFile(const String& path, uint32_t size);  // put_file_start → 随后收裸字节
   void _sendFile(const String& path);            // get_file → 先回 file 头再发裸字节

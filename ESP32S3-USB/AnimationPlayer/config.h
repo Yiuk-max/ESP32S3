@@ -75,22 +75,34 @@
 // ===================== 开机动画 =====================
 #define BOOT_TEXT   "-Yiuk-"   // 开机动画显示的文字（白色居中）
 
-// ===================== 联网 & 时间屏幕 =====================
-// 时间屏幕模式需要联网+NTP 校时；连不上则不开启该模式。
+// ===================== 网络配置（配网流程） =====================
+// 网络配置存 SD 上的 /wifi_config.json（最多 WIFI_CONFIG_MAX 个 {SSID,密码}），
+// 启动时读取该文件，不再在 config.h 里写死连接的网络（ClockManager 只读配置文件）：
+//   - 配置为空           → 自动开启配网热点(AP)，提供两种配网方式：
+//                           ① 手机/电脑连上热点后，浏览器打开 http://192.168.4.1 网页配网（captive portal，自动弹页）；
+//                           ② 桌面端上位机“配网”页新增网络（TCP 9999，与网页互不冲突）
+//   - 配置了但全部连不上 → 同样自动开热点配网（防止设备失联）
+//   - 配网模式无人连接超时 → 深睡关机，定时唤醒再试
+// 以下 WIFI_DEFAULT_* 仅在“首次创建 /wifi_config.json”时填充一次（开发/出厂默认），
+// 之后一切以文件内容为准；商业量产可全部置空 → 首次启动直接进配网模式。
+#define WIFI_CONFIG_MAX       3            // 最多保存 3 个网络
+#define WIFI_DEFAULT_SSID_1   "-YIUK-"    // 开发默认：电脑热点
+#define WIFI_DEFAULT_PASS_1   "Der778899"
+#define WIFI_DEFAULT_SSID_2   "Yiuk"      // 开发默认：手机热点
+#define WIFI_DEFAULT_PASS_2   "12345678"
+#define WIFI_CONNECT_TIMEOUT  5000         // 单个网络连接超时(ms)（运行中重连自动缩短到 1.5s）
+
 // 注意：ESP32-S3 只支持 2.4GHz，5GHz 频段的网络连不上。
-// 连接顺序：电脑热点 -YIUK- → 手机热点 Yiuk → 都连不上则无网模式（正常播放表情包）。
-#define WIFI_SSID_1    "-YIUK-"   // 电脑热点（带横杠全大写）
-#define WIFI_PASS_1    "Der778899"
-#define WIFI_TIMEOUT_1 5000        // 连接超时(ms)
-
-// 备用网络：手机热点 Yiuk（在电脑热点之后尝试）
-#define WIFI_SSID_2    "Yiuk"
-#define WIFI_PASS_2    "12345678"
-#define WIFI_TIMEOUT_2 3000
-
 #define NTP_SERVER1    "ntp.aliyun.com"    // NTP 服务器
 #define NTP_SERVER2    "ntp.ntsc.ac.cn"
 #define TZ_OFFSET_SEC  (8 * 3600)    // 东八区
+
+// ===================== 配网热点（AP） =====================
+// 无网络配置/全部连不上时自动开启的热点，用于网页配网(浏览器)或上位机远程配网。
+// 开放网络（无密码）；设备无人连接配网超过超时时间则深睡关机（节能，定时唤醒再试）。
+#define AP_SSID                 "esp32s3"                // 配网热点名
+#define AP_PROVISION_TIMEOUT_MS (10UL * 60 * 1000)         // 配网模式无人连接超时 → 深睡关机
+#define AP_SLEEP_WAKE_MS        (15UL * 60 * 1000)         // 深睡后定时唤醒间隔（再试配网）
 
 // ===================== Wi-Fi 保活 & 定时校时 =====================
 // 防止“突然关掉热点自己不知道”：运行中周期检查网络状态，
@@ -102,7 +114,7 @@
 #define NTP_RESYNC_MS       (60UL * 60 * 1000) // 每 1 小时自动重新校时一次（防长时间漂移）
 
 // ===================== 遥测服务（Qt 上位机）=====================
-#define FW_VERSION     "0.11.0"   // 固件版本（上位机“基本状态”显示）
+#define FW_VERSION     "0.12.0"   // 固件版本（上位机“基本状态”显示）
 #define TELEMETRY_PORT 9999        // TCP 遥测端口（上位机连接用）
 
 // ===================== 模式轮换 =====================

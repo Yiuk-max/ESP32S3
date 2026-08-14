@@ -22,7 +22,8 @@ struct StatusData {
     QString ledStyle;             // 灯效: default / rainbow / white_fade / off
     int     brightness = 0;       // 背光亮度 0~255
     quint64 uptimeMs = 0;         // 运行时长 ms
-    QString localIp;              // 板子本地 IP
+    QString localIp;              // 板子本地 IP（配网模式=热点 IP）
+    bool    apMode = false;       // 板子是否处于配网热点(AP)模式
 
     // ---- memory 内存 ----
     quint32 heapTotal = 0;        // 堆总量
@@ -75,6 +76,12 @@ struct AiConfigData {
     QString systemPrompt;       // AI 人格/系统提示词
 };
 
+// 板端网络配置（配网页用）：一条 {SSID, 密码}（对应 /wifi_config.json）
+struct WifiConfigItem {
+    QString ssid;
+    QString pass;
+};
+
 // TCP + JSON 通信客户端：连接板子 → 发 {"cmd":"get_status"} → 收 status JSON
 class TelemetryClient : public QObject {
     Q_OBJECT
@@ -83,6 +90,7 @@ public:
     ~TelemetryClient() override;
 
     bool isConnected() const;
+    bool isConnecting() const;    // 是否正在建立连接（配网自动探测防重复触发用）
 
 public slots:
     void connectToHost(const QString& host, quint16 port);
@@ -92,6 +100,11 @@ public slots:
     void setDisplayMode(const QString& mode);   // 设置显示模式: auto/emoji/clock
     void setLedStyle(const QString& style);     // 设置灯效: default/rainbow/white_fade/off
     void setBrightness(int level);              // 设置背光亮度 0~255
+
+    // ---- 配网（网络配置）----
+    void requestWifiConfig();                                   // 读板端网络配置（get_wifi_config）
+    void addWifiConfig(const QString& ssid, const QString& pass);  // 新增/更新一个网络（最多 3 个）
+    void clearWifiConfig();                                     // 清空全部网络配置 → 板端进入配网模式
 
     // ---- AI 配置 ----
     void requestAiConfig();                     // 读板端 AI 配置（key 只回掩码）
@@ -119,6 +132,7 @@ signals:
     void commandAcked(const QString& cmd, bool ok);  // 板子已处理上位机控制指令
     void animListReceived(const QStringList& anims); // 板端动画列表
     void aiConfigReceived(const AiConfigData& config); // 板端 AI 配置
+    void wifiConfigReceived(const QList<WifiConfigItem>& configs, bool apMode); // 板端网络配置
     void uploadProgress(int done, int total);        // 上传进度
     void uploadFinished(const QString& name, bool ok, const QString& msg);
     void fileReceived(const QString& path, const QByteArray& data); // 下载到文件内容

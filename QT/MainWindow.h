@@ -21,6 +21,8 @@ class QSlider;
 class QCheckBox;
 class QVBoxLayout;
 class QResizeEvent;
+class QTableWidget;
+class QTimer;
 class ChatPage;
 class MainWindowSensorPage;
 
@@ -51,6 +53,10 @@ private slots:
     void onAnimListReceived(const QStringList& anims);
     void onAiConfigReceived(const AiConfigData& config);
     void onAiSaveClicked();
+    void onWifiConfigReceived(const QList<WifiConfigItem>& configs, bool apMode);
+    void onAddWifiClicked();
+    void onClearWifiClicked();
+    void onProvProbeTimeout();       // 配网自动探测定时器（未连接且处于设备热点网段时）
     void onAnimSelected(int row);
     void onRefreshAnims();
     void onPlayAnim();
@@ -74,11 +80,13 @@ private:
     QWidget* buildAiPage();          // 第四个页面：AI 基础配置
     QWidget* buildChatPage();        // 第五个页面：AI 对话(function_calling)
     QWidget* buildSensorPage();      // 第六个页面：传感器面板(LHM→板子)
+    QWidget* buildWifiPage();        // 第七个页面：配网（板端网络配置管理）
 
     void setConnState(const QString& text, const QString& color);
     void setControlEnabled(bool en);      // 控制页控件随连接状态启用/禁用
     QString toolsDir() const;             // 构建目录下的 tools/ 路径(run.bat 所在)
     void adjustToastGeometry();
+    bool onProvisioningNetwork() const;   // 本机是否已连上设备热点网段(192.168.4.x)
 
     // 本地配置（config.json）：启动读取并应用到界面 / 界面变更时保存
     void loadLocalConfig();               // 读取本地配置并应用到控件（无文件则以默认新建）
@@ -175,6 +183,24 @@ private:
 
     // 传感器面板页（第六个 Tab）
     MainWindowSensorPage* m_sensorPage = nullptr;
+
+    // 配网页（第七个 Tab）：板端网络配置管理
+    QTableWidget* m_wifiTable = nullptr;     // SSID / 密码 表格
+    QLineEdit*    m_wifiSsidEdit = nullptr;  // 新增网络 SSID
+    QLineEdit*    m_wifiPassEdit = nullptr;  // 新增网络密码
+    QPushButton*  m_wifiAddBtn = nullptr;    // 新增/更新
+    QPushButton*  m_wifiClearBtn = nullptr;  // 清空全部
+    QLabel*       m_wifiStatus = nullptr;    // 配置/配网状态提示
+    QLabel*       m_wifiApLabel = nullptr;   // 板端配网模式提示条
+
+    // 配网自动探测：连上设备热点后自动进配网页（见 onProvProbeTimeout）
+    QTabWidget* m_tabs = nullptr;            // 主 Tab 容器（切到配网页用）
+    QWidget*    m_wifiPage = nullptr;        // 配网页实例
+    QTimer*     m_provProbeTimer = nullptr;  // 自动探测定时器
+    bool        m_autoProvProbe = false;     // 本次连接是否由配网自动探测发起（失败不刷屏）
+    bool        m_boardApMode = false;       // 板端上次已知 AP 模式（上升沿自动切页）
+    qint64      m_lastProvProbeAt = 0;       // 上次探测时刻（节流 10s）
+    qint64      m_lastAutoProvErrLog = 0;    // 上次探测失败日志时刻（节流 60s）
 
     // 全局右上角 toast 弹窗（挂在主窗口上，可覆盖 tab 栏区域）
     QWidget*     m_toastHost = nullptr;

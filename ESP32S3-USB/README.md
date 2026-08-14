@@ -137,6 +137,7 @@ AnimationPlayer/
 ├── AnimationManager.h/.cpp  ← 动画扫描/解析/播放
 ├── ClockManager.h/.cpp      ← 联网校时 / 时间屏幕 / Wi-Fi 保活
 ├── TelemetryServer.h/.cpp   ← TCP+JSON 遥测（Qt 上位机）
+├── WebProvisioner.h/.cpp    ← 配网网页（浏览器，AP 模式 captive portal）
 ├── AppControl.h/.cpp        ← 运行时可调状态（上位机改模式/灯效）
 └── SensorPanel.h/.cpp       ← 传感器面板（APP_SENSOR 单独模式，4 槽渲染）
 ```
@@ -160,15 +161,22 @@ AnimationPlayer/
 // ===== 开机动画 =====
 #define BOOT_TEXT "-Yiuk-"         // 开机显示的品牌文字（白色居中）
 
-// ===== 联网 & 时间屏幕 =====
-// 连接顺序：WIFI_SSID_1 → WIFI_SSID_2（注释掉的取消注释即参与连接）
-// 注意：ESP32 只支持 2.4G，5G 频段连不上
-#define WIFI_SSID_1 "-YIUK-"       // 电脑热点（带横杠全大写；手机热点才是 Yiuk）
-#define WIFI_PASS_1 "Der778899"
-#define WIFI_TIMEOUT_1 5000         // 连接超时(ms)
-// #define WIFI_SSID_2 "杜"        // 备用网络（家庭 2.4G Wi-Fi）
-// #define WIFI_PASS_2 "13722902027"
-// #define WIFI_TIMEOUT_2 3000
+// ===== 联网 & 配网 & 时间屏幕 =====
+// 网络配置存 SD 上的 /wifi_config.json（最多 WIFI_CONFIG_MAX 个 {SSID,密码}，见 NetworkConfig），
+// 启动时从文件读取，不再在 config.h 里写死连接网络：
+//   - 无配置/全部连不上 → 自动开启配网热点(AP) esp32s3（开放网络，无密码），
+//     配网方式二选一：① 手机/电脑连上热点后浏览器自动弹配网页（http://192.168.4.1）；
+//     ② 上位机“配网”页新增网络。保存后板子自动退出热点并连接新网络；
+//   - 以下 WIFI_DEFAULT_* 仅在首次创建 /wifi_config.json 时填充一次（开发默认）。
+#define WIFI_CONFIG_MAX       3            // 最多保存 3 个网络
+#define WIFI_DEFAULT_SSID_1   "-YIUK-"    // 开发默认：电脑热点
+#define WIFI_DEFAULT_PASS_1   "Der778899"
+#define WIFI_DEFAULT_SSID_2   "Yiuk"      // 开发默认：手机热点
+#define WIFI_DEFAULT_PASS_2   "12345678"
+#define WIFI_CONNECT_TIMEOUT  5000         // 单个网络连接超时(ms)（运行中重连自动缩短到 1.5s）
+#define AP_SSID                 "esp32s3"                // 配网热点名（开放网络，无密码）
+#define AP_PROVISION_TIMEOUT_MS (10UL * 60 * 1000)        // 配网无人连接超时 → 深睡关机
+#define AP_SLEEP_WAKE_MS        (15UL * 60 * 1000)        // 深睡后定时唤醒间隔（再试配网）
 #define NTP_SERVER1 "ntp.aliyun.com"    // NTP 服务器
 #define NTP_SERVER2 "ntp.ntsc.ac.cn"
 #define TZ_OFFSET_SEC (8 * 3600)    // 东八区
@@ -195,8 +203,20 @@ AnimationPlayer/
 
 工作方式：
 
-- 开机按顺序尝试连接 `config.h` 里配置的网络（`WIFI_SSID_1` → `WIFI_SSID_2`），成功后 NTP 校时（东八区）。
-- 连不上网则时间屏幕不启用，屏幕保持黑屏（检查热点是否开启/密码是否正确即可）。
+- 开机从 SD 卡的 `/wifi_config.json` 读取网络配置（最多 3 个），按配置顺序（从上到下）尝试连接，
+  成功后 NTP 校时（东八区）。配置文件不存在时用 `config.h` 的 `WIFI_DEFAULT_*` 创建（仅首次）。
+- **无网络配置 / 全部连不上** → 自动开启配网热点 `esp32s3`（开放网络，无密码），
+  LCD 显示 `SETUP MODE`、热点名与 IP（`Browser: 192.168.4.1`）。两种配网方式任选：
+  - **网页配网（推荐，手机/电脑通用）**：手机/电脑连上热点后，系统会自动弹出一个配网页
+    （captive portal；没自动弹就浏览器手动打开 `http://192.168.4.1`），输入你家/公司 Wi-Fi
+    名称与密码点“保存并连接”即可。实现：AP 模式同时开 DNS(53) + HTTP(80)，
+    任意域名解析到 `192.168.4.1`，任意路径 302 到 `/`（`WebProvisioner.h/.cpp`，
+    用 ESP32 核心自带的 `DNSServer` + `WebServer`，无需额外装库）。
+  - **上位机配网**：连上热点后，Qt 上位机“配网”页添加 Wi-Fi（见 §7）。
+  保存成功后板子自动退出热点、连接新网络（连不上会重新开热点，两种方式都可用）。
+- 配网模式无人连接超过 `AP_PROVISION_TIMEOUT_MS`（默认 10 分钟）→ 深睡关机节能，
+  每 `AP_SLEEP_WAKE_MS`（15 分钟）定时唤醒再试；网页/上位机有客户端在操作时会续期不关机。
+- 已联网但 NTP 校时失败：时间屏幕暂不启用（表情包可正常播）。
 - **增量重绘，不闪屏**：`ClockManager::draw()` 缓存上次画的日期/时间字符串，
   内容没变就完全不重绘；只有秒数变了才重绘时间那一行，日期一天才重绘一次，底部小字只画一次。
 - **掉线检测 + 自动重连**：每 2s 检查一次 Wi-Fi 是否在线。热点突然关闭/断网时，
@@ -253,12 +273,20 @@ AnimationPlayer/
   - `{"cmd":"get_ai_config"}` → 板子回 `type=ai_config`（含 enabled/vendor/base_url/model/**api_key（明文，供上位机聊天页直接调用 DeepSeek；上位机日志已打码）**/api_key_set/api_key_masked/system_prompt）
   - `{"cmd":"set_ai_config","enabled":true,"vendor":"deepseek","base_url":"https://api.deepseek.com","model":"deepseek-chat","api_key":"sk-...","system_prompt":"..."}` → 板子保存到 `/ai_config.json` 并回 `type=ack`；
     **`api_key` 字段缺失或为空 = 保留板端已有 Key**（上位机没改就不传）；`system_prompt` 可含中文/引号/换行（协议已做 JSON 转义）
+- 配网 / 网络配置（Qt“配网”页，存板端 `/wifi_config.json`）：
+  - **网页配网**（板子开热点后自动弹页，手机/电脑通用）：连上热点 `esp32s3`，浏览器打开
+    `http://192.168.4.1` 即可填 Wi-Fi 保存（与上位机 TCP 配网互不冲突）
+  - 命令 `get_wifi_config` → 板子回 `type=wifi_config`（含 `ap_mode` 与 `networks` 列表）
+  - 命令 `add_wifi_config`（参数 `ssid` / `pass`）→ 新增/更新一个网络（最多 3 个，回 `type=ack`）；
+    **板子处于配网热点模式时，保存成功后自动退出热点并连接新网络**
+  - 命令 `clear_wifi_config` → 清空全部网络配置 → 板子进入配网模式（当前连接会断开）
 - 按名播放（AI function_calling / 上位机“表情包管理”页“播放”按钮都会发）：
-  - `{"cmd":"play_anim","name":"happy"}` → 立即播放 `/gifs/happy`（找不到回 `ok:false`）；
+  - 命令 `play_anim`（参数 `name`）→ 立即播放 `/gifs/<name>`（找不到回 `ok:false`）；
     **临时播放**：不改显示模式，**锁定该表情包连续循环播放** `TEMP_EMOJI_PLAY_MS`（默认 10s）
     后自动切回原模式；播放期间再次调用 → 立即切到新表情包并重新计时
     （不再像旧版那样永久切到表情包轮播）
-- 板子 IP：看串口日志 `[Clock] 已连接 -YIUK-, IP=192.168.137.x`（Windows 热点下板子一般是 .2）
+- 板子 IP：联网时看串口日志 `[Clock] 已连接 ... , IP=192.168.137.x`（Windows 热点下板子一般是 .2）；
+  配网模式下热点 IP 为 `192.168.4.1`（LCD 配网信息屏会显示），连上热点即可用该 IP 连接上位机或浏览器配网
 - 端口：`config.h` 的 `TELEMETRY_PORT`（默认 9999）
 - 版本号：`config.h` 的 `FW_VERSION`（上位机“基本状态”显示）
 - 详细说明见 `QT/README.md`

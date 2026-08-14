@@ -137,6 +137,7 @@ void AnimationManager::begin() {
     delete tmp;
   }
 
+  noContentDrawn = false;   // 重扫后复位无动画提示屏标志：仍无动画则下一帧重画提示
   if (animCount > 0) {
     playing = true;
     // 注意：这里不再立刻 switchTo(0) 画第一帧！
@@ -329,7 +330,17 @@ bool AnimationManager::playByName(const String& name) {
 // 播放状态机：按每帧时长推进，播满 PLAYS_PER_GIF 遍后切下一个
 // ---------------------------------------------------------------------------
 void AnimationManager::update() {
-  if (!playing || animCount == 0) return;
+  // 没有动画资源：画一次提示屏（避免黑屏），重扫/切回表情包后复位再画
+  if (animCount == 0) {
+    if (!noContentDrawn) {
+      noContentDrawn = true;
+      drawStaticLayout();
+      lcd.drawTextCentered("NO CONTENT", lcd.height() / 3, 2, TFT_WHITE);
+      lcd.drawTextCentered("Upload GIF via PC app", lcd.height() / 2, 1, TFT_DARKGREY);
+    }
+    return;
+  }
+  if (!playing) return;
 
   Animation& anim = anims[curAnimIdx];
   if (!anim.loaded) loadManifest(anim);

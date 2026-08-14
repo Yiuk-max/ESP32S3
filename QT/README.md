@@ -104,6 +104,15 @@ cd QT/build/Desktop_Qt_6_11_1_MinGW_64_bit-Release
    - 点 **停止** 只停止推送（板子保留上次画面）；点 **清空板端** 发 `sensor_clear` 清空板端槽位
      （回时钟/表情包等模式需在“控制”页手动切换）。
    - 底部状态栏与板端一致：IP / WIFI 连接状态。
+10. 切到 **配网** 页面，可管理板端保存的网络配置（存 `/wifi_config.json`，最多 3 个）：
+      - 板子无网络配置或全部连不上时，会自动开启配网热点 `esp32s3`（开放网络，无密码）并显示在 LCD 上；
+      - **手机/电脑连上该热点后，浏览器会自动弹出配网页**（captive portal；没自动弹就手动打开
+        `http://192.168.4.1`），输入你家/公司 Wi-Fi 名与密码点“保存并连接”即可（网页配网与上位机互不冲突）；
+      - 用本程序配网：连上热点后，**本程序会自动连接板子热点 IP 192.168.4.1 并自动进入本页**
+        （也可在“监控”页手动把板子 IP 填 192.168.4.1、端口 9999 后点连接）；
+        然后输入 Wi-Fi 名（SSID）与密码，点 **添加**，板子保存后自动退出热点并连接新网络（连接顺序 = 配置顺序，从上到下）；
+      - 点 **清空全部网络** 可清空板端配置，板子随即进入配网模式（当前连接会断开）；
+      - 连接板子时（监控页 `本地 IP` / 配网页提示条）会显示板子是否处于配网模式。
 
 ## 本地配置（config.json）
 
@@ -161,8 +170,21 @@ cd QT/build/Desktop_Qt_6_11_1_MinGW_64_bit-Release
     {"k":"disk","v":200.0,"u":"GB","min":0,"max":512,"s":"200/512GB"}
   ]}                                             // 传感器面板数据；槽位按 k 键定位，未出现的槽位板端自动清空(--)
 {"cmd":"sensor_clear"}                           // 清空板端传感器面板（回原模式需另发 set_mode）
+{"cmd":"get_wifi_config"}                        // 读板端网络配置列表（配网页用）
+{"cmd":"add_wifi_config","ssid":"mywifi","pass":"mypass"}
+                                                    // 新增/更新一个网络（最多 3 个；配网模式下保存后自动连接）
+{"cmd":"clear_wifi_config"}                      // 清空全部网络配置 → 板端进入配网模式
 {"cmd":"ping"}                                    // 连通性测试
 ```
+
+板子 → 上位机（网络配置响应，配网页用）：
+
+```json
+{"type":"wifi_config","count":2,"ap_mode":true,
+ "networks":[{"ssid":"mywifi","pass":"mypass"},{"ssid":"office","pass":"123456"}]}
+```
+
+> `ap_mode=true` = 板子当前处于配网热点模式（无网络配置或全部连不上）。
 
 板子 → 上位机（AI 配置响应）：
 
@@ -189,7 +211,7 @@ cd QT/build/Desktop_Qt_6_11_1_MinGW_64_bit-Release
   "board": {
     "chip": "ESP32-S3", "cores": 2, "freq": 240,
     "fw": "0.10.0", "mode": "clock", "led": "rainbow",
-    "uptime_ms": 123456, "local_ip": "192.168.137.2"
+    "uptime_ms": 123456, "local_ip": "192.168.137.2", "ap": false
   },
   "memory": {
     "heap_total": 306672, "heap_free": 198000, "heap_min_free": 150000,
@@ -214,7 +236,8 @@ cd QT/build/Desktop_Qt_6_11_1_MinGW_64_bit-Release
 | board | mode | 显示模式：`clock`(时间，默认) / `emoji`(表情包轮播) / `auto`(双模式轮流) / `sensor`(传感器面板) |
 | board | led | 灯效样式：`default` / `rainbow` / `white_fade` / `off` |
 | board | uptime_ms | 开机运行时长 ms |
-| board | local_ip | 板子本地 IP |
+| board | local_ip | 板子本地 IP（配网模式 = 热点 IP） |
+| board | ap | 板子是否处于配网热点(AP)模式（无网络配置或全部连不上时自动开启） |
 | memory | heap_total / heap_free / heap_min_free | 堆总量 / 当前空闲 / 历史最小空闲（字节） |
 | memory | psram_total / psram_free | PSRAM 总量 / 空闲（字节） |
 | storage | ready / total / used | SD 卡是否就绪 / 总容量 / 已用（字节） |
@@ -234,6 +257,7 @@ QT/
 ├── MainWindow.h            ← 主窗口类声明（所有成员/槽/控件指针）
 ├── MainWindow.cpp          ← 构造函数 + 监控页 + 连接/状态/通用工具
 ├── MainWindowControlPage.cpp ← 控制页（灯效 / 显示模式 / 亮度）
+├── MainWindowWifiPage.cpp   ← 配网页（板端网络配置管理）
 ├── MainWindowGifPage.cpp   ← 表情包管理页（列表 / 预览 / 播放 / 上传 / 删除）
 ├── MainWindowAiPage.cpp    ← AI 设置页（基础配置读写）
 ├── MainWindowSensorPage.cpp ← 传感器面板页（LHM 拉取 + 预览指派 + 周期推送）

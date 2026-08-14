@@ -9,6 +9,10 @@
 #include "config.h"
 #include "LCDManager.h"
 #include "TelemetryServer.h"
+#include "NetworkConfig.h"
+#include "WebProvisioner.h"
+
+#include <esp_sleep.h>   // 配网超时无人连接 → 深睡关机
 
 ClockManager clockMgr;   // 全局实例定义
 
@@ -89,7 +93,7 @@ int ClockManager::_findVisible(const char* ssid) const {
 // 改进：扫描里没有的网络直接跳过（如 5GHz/热点没开），省掉无谓等待
 // ---------------------------------------------------------------------------
 bool ClockManager::_connectWifi(bool quick) {
-  // 纯 STA 模式：只作为客户端连接 config.h 里配置的网络
+  // 纯 STA 模式：只作为客户端连接 /wifi_config.json 里配置的网络
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);   // 关闭 modem 睡眠：避免漏掉探测/关联响应导致“扫描得到却连不上”
   WiFi.disconnect();
@@ -101,15 +105,22 @@ bool ClockManager::_connectWifi(bool quick) {
   }
   delay(100);
 
-  // 连接顺序：WIFI_SSID_1 → WIFI_SSID_2（config.h 里已定义的才参与）
+  // 连接顺序 = /wifi_config.json 里的配置顺序（wifiConfigs[0] → ...）
   // quick=运行中重连：用更短超时，避免长时间卡住时钟画面
   struct Cred { const char* ssid; const char* pass; uint32_t timeout; };
-  Cred creds[2];
+  Cred creds[WIFI_CONFIG_MAX];
   uint8_t n = 0;
-  creds[n++] = { WIFI_SSID_1, WIFI_PASS_1, quick ? (uint32_t)1500 : (uint32_t)WIFI_TIMEOUT_1 };
-#ifdef WIFI_SSID_2
-  creds[n++] = { WIFI_SSID_2, WIFI_PASS_2, quick ? (uint32_t)1500 : (uint32_t)WIFI_TIMEOUT_2 };
-#endif
+  for (int i = 0; i < wifiConfigCount && i < WIFI_CONFIG_MAX; i++) {
+    if (wifiConfigs[i].ssid.length() == 0) continue;
+    creds[n].ssid    = wifiConfigs[i].ssid.c_str();
+    creds[n].pass    = wifiConfigs[i].pass.c_str();
+    creds[n].timeout = quick ? (uint32_t)1500 : (uint32_t)WIFI_CONNECT_TIMEOUT;
+    n++;
+  }
+  if (n == 0) {
+    Serial.println("[Clock] 没有可用的网络配置");
+    return false;
+  }
 
     for (uint8_t i = 0; i < n; i++) {
     const char* target = creds[i].ssid;
@@ -179,13 +190,115 @@ bool ClockManager::_syncTime() {
 
 bool ClockManager::begin() {
   _enabled = false;
+  _needsProvisioning = false;
+  _apMode = false;
+  _apScreenDrawn = false;
+  _applyProvAt = 0;
+  _enterProvAt = 0;
+
+  // 没有网络配置 → 不尝试连接，直接进入配网模式
+  if (wifiConfigCount == 0) {
+    _needsProvisioning = true;
+    Serial.println("[Clock] 无网络配置，需要配网");
+    return false;
+  }
+
   _scanNetworks();         // 先扫描一次，串口可看到附近网络，方便排查
-  if (!_connectWifi()) return false;
-  if (!_syncTime()) return false;
+  if (!_connectWifi()) {
+    _needsProvisioning = true;   // 配置了但全部连不上 → 也进配网模式（防止设备失联）
+    Serial.println("[Clock] 所有网络都连不上，需要配网");
+    return false;
+  }
+  if (!_syncTime()) {
+    Serial.println("[Clock] 已联网但 NTP 校时失败（时间屏幕暂不启用）");
+    return false;
+  }
   _enabled = true;
   _nextSyncAt = millis() + NTP_RESYNC_MS;   // 每 NTP_RESYNC_MS 自动重新校时一次
   Serial.println("[Clock] 时间屏幕模式已启用");
   return true;
+}
+
+// ---------------------------------------------------------------------------
+// 配网(AP)模式：无网络配置/全部连不上时自动开启的热点，供上位机远程配网
+// ---------------------------------------------------------------------------
+bool ClockManager::startSoftAP() {
+  _apMode = true;
+  _enabled = false;
+  _needsProvisioning = false;
+  _apScreenDrawn = false;
+  _apStartAt = millis();
+
+  WiFi.mode(WIFI_AP);
+  delay(100);
+  bool ok = WiFi.softAP(AP_SSID);          // 开放网络，无密码
+  Serial.printf("[Clock] 配网热点已开启: SSID=%s IP=%s %s\n",
+                AP_SSID, WiFi.softAPIP().toString().c_str(), ok ? "" : "(开启失败)");
+  drawProvisioningScreen();
+  webProv.begin();          // 开配网网页（手机/电脑浏览器，captive portal）
+  return ok;
+}
+
+void ClockManager::stopSoftAP() {
+  if (!_apMode) return;
+  _apMode = false;
+  _apScreenDrawn = false;
+  webProv.stop();           // 关配网网页（退出热点前先停服务）
+  WiFi.softAPdisconnect(true);
+  delay(100);
+  WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);
+  delay(100);
+}
+
+void ClockManager::requestApplyProvisioning() {
+  _applyProvAt = millis() + 300;   // 稍等让 ack 发出后再切换网络
+}
+
+void ClockManager::requestEnterProvisioning() {
+  _enterProvAt = millis() + 300;
+}
+
+// 画配网信息屏（幂等：已画过则跳过；整屏被清后由主循环重新调用补画）
+void ClockManager::drawProvisioningScreen() {
+  if (_apScreenDrawn) return;
+  _apScreenDrawn = true;
+  const int16_t h = lcd.height();
+  lcd.fillScreen(FRAME_BG_RGB565);
+  lcd.drawTextCentered("SETUP MODE", h / 4, 2, TFT_WHITE);
+  lcd.drawTextCentered(("AP: " + String(AP_SSID)).c_str(), h * 2 / 5, 1, TFT_DARKGREY);
+  lcd.drawTextCentered("open network, no password", h / 2, 1, TFT_DARKGREY);
+  lcd.drawTextCentered("Browser: 192.168.4.1", h * 3 / 5, 1, TFT_WHITE);
+  lcd.drawTextCentered("or PC app (same IP)", h * 7 / 10, 1, TFT_DARKGREY);
+}
+
+// 配网成功：退出热点，尝试连接已保存的网络；失败则重新开热点
+void ClockManager::_applyProvisioning() {
+  stopSoftAP();
+  Serial.println("[Clock] 尝试连接已保存的网络...");
+  _scanNetworks();
+  if (_connectWifi(true)) {
+    _needsProvisioning = false;
+    _enabled = false;                    // 先关掉时间屏幕，校时成功再开
+    if (_syncTime()) {
+      _enabled = true;
+      _nextSyncAt = millis() + NTP_RESYNC_MS;
+      Serial.printf("[Clock] 配网成功: IP=%s\n", WiFi.localIP().toString().c_str());
+    } else {
+      Serial.println("[Clock] 已联网但校时失败（时间屏幕暂不可用）");
+    }
+  } else {
+    Serial.println("[Clock] 新网络连不上，重新进入配网模式");
+    startSoftAP();
+  }
+}
+
+// 上位机清空网络配置后：进入配网模式
+void ClockManager::_enterProvisioning() {
+  WiFi.disconnect();
+  WiFi.mode(WIFI_OFF);
+  delay(120);
+  startSoftAP();
 }
 
 // ---------------------------------------------------------------------------
@@ -195,8 +308,26 @@ bool ClockManager::begin() {
 // 主循环每轮调用即可（内部自己节流，不阻塞，除重连的几秒外）
 // ---------------------------------------------------------------------------
 void ClockManager::poll() {
-  if (!_enabled) return;                    // 没联网/时间模式没启用则不检测
   uint32_t now = millis();
+
+  // ---- 配网流程：上位机触发/超时的延迟动作（等 ack 发出后再切换网络）----
+  if (_applyProvAt && now >= _applyProvAt) { _applyProvAt = 0; _applyProvisioning(); }
+  if (_enterProvAt && now >= _enterProvAt) { _enterProvAt = 0; _enterProvisioning(); }
+
+  // ---- 配网(AP)模式：无人连接超时 → 深睡关机（节能，定时唤醒再试）----
+  if (_apMode) {
+    if (telemetry.hasClient() || webProv.hasClient()) {
+      _apStartAt = now;                      // 有客户端在操作（上位机/浏览器）→ 续期不关机
+    } else if (now - _apStartAt >= AP_PROVISION_TIMEOUT_MS) {
+      Serial.println("[Clock] 配网超时无人连接，进入深睡关机（定时唤醒后再试）");
+      WiFi.mode(WIFI_OFF);
+      esp_sleep_enable_timer_wakeup((uint64_t)AP_SLEEP_WAKE_MS * 1000ULL);
+      esp_deep_sleep_start();                // 不会返回；唤醒后从 setup() 重新开始
+    }
+    return;
+  }
+
+  if (!_enabled) return;                    // 没联网/时间模式没启用则不检测
   if (now - _lastPollAt < WIFI_POLL_MS) return;
   _lastPollAt = now;
 

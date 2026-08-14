@@ -1,16 +1,27 @@
-// ClockManager.h — 联网校时 + 时间屏幕
-// 按优先级连接热点/家庭 Wi-Fi，成功后 NTP 校时；
-// 全部失败则时间屏幕模式不启用（enabled() 返回 false）。
+// ClockManager.h — 联网校时 + 时间屏幕 + 配网(AP)流程
+// 网络配置从 /wifi_config.json 读取（见 NetworkConfig，最多 3 个）：
+//   - 无配置 → needsProvisioning()=true（主程序自动开热点配网）
+//   - 配置了但全部连不上 → 同样进入配网模式（防止设备失联）
+// 配网模式：开热点 AP_SSID（开放网络，无密码），LCD 显示热点信息；
+//   上位机新增网络成功后自动退出热点、连接新网络；
+//   无人连接配网超过 AP_PROVISION_TIMEOUT_MS → 深睡关机（定时唤醒再试）。
 #pragma once
 
 #include <Arduino.h>
 
 class ClockManager {
 public:
-  bool begin();                  // 连网 + NTP 校时，成功返回 true
+  bool begin();                  // 连网 + NTP 校时，成功返回 true；无网络/连不上 → 返回 false
   bool enabled() const { return _enabled; }
+  bool needsProvisioning() const { return _needsProvisioning; }  // 需要配网（无配置/全部连不上）
+  bool isApMode() const { return _apMode; }                      // 当前是否处于配网热点模式
+  bool startSoftAP();            // 开启配网热点（开放网络）并画信息屏
+  void stopSoftAP();             // 关闭配网热点
+  void requestApplyProvisioning();   // 上位机新增网络后调用：稍后尝试连接新网络
+  void requestEnterProvisioning();   // 上位机清空网络后调用：稍后进入配网模式
+  void drawProvisioningScreen();     // 画配网信息屏（幂等：已画过则跳过）
   void draw();                   // 画日期+时间（白字横排）
-  void poll();                   // 周期检查 Wi-Fi 掉线/恢复 + 定时重新校时（主循环调用）
+  void poll();                   // 周期检查 Wi-Fi 掉线/恢复 + 配网状态机（主循环调用）
   void requestFullRedraw();      // 切回时间屏幕时调用：清空增量重绘缓存，下一帧整屏重画
 
 private:
@@ -24,7 +35,16 @@ private:
   bool _syncTime();
   int  _findVisible(const char* ssid) const;     // 返回可见网络索引，找不到返回 -1
 
+  void _applyProvisioning();                     // 退出热点 → 尝试连接已保存网络（成功则恢复正常模式）
+  void _enterProvisioning();                     // 进入配网模式（开热点）
+
   bool _enabled = false;
+  bool _needsProvisioning = false;   // 需要配网（无配置/全部连不上）
+  bool _apMode = false;              // 当前处于配网热点模式
+  bool _apScreenDrawn = false;       // 配网信息屏是否已画（幂等）
+  uint32_t _apStartAt = 0;           // 配网开始时刻（无人连接超时深睡用）
+  uint32_t _applyProvAt = 0;         // 稍后尝试连接已保存网络的时刻
+  uint32_t _enterProvAt = 0;         // 稍后进入配网模式的时刻
   VisibleAP _visible[16];
   uint8_t   _visibleCount = 0;
 

@@ -27,6 +27,8 @@
 #include "SettingsManager.h"
 #include "AIConfig.h"
 #include "SensorPanel.h"
+#include "NetworkConfig.h"
+#include "WebProvisioner.h"
 
 // 覆盖核心默认的 loopTask 栈大小（weak 符号，本强符号优先；默认仅 8KB）。
 // SD 文件操作/重扫可能从 TCP 命令链深处调用（loop→handle→_handleCommand→
@@ -151,6 +153,12 @@ void setup() {
   }
   Serial.println("[Main] SD 卡初始化成功");
 
+  // 确保动画根目录存在（商业产品首启时 SD 上可能什么都没有，自动创建）
+  if (!SD.exists(ANIM_ROOT_DIR)) {
+    if (SD.mkdir(ANIM_ROOT_DIR)) Serial.println("[Main] 已创建 " + String(ANIM_ROOT_DIR));
+    else Serial.println("[Main] 创建 " + String(ANIM_ROOT_DIR) + " 失败");
+  }
+
   // 2.5 配置文件：没有 /config.json 就创建一个填默认参数，有就读取
   //     （显示模式/灯效/亮度持久化，重启后保持上次选择，而不是每次都回“轮播”)
   settingsInit();
@@ -159,28 +167,39 @@ void setup() {
   // 2.6 AI 基础配置：/ai_config.json（模型商/API Key/人格提示词，上位机可改）
   aiConfigInit();
 
+  // 2.7 网络配置：/wifi_config.json（不存在则用默认创建，仅首次；之后一切以文件为准）
+  wifiConfigInit();
+
   // 3. 扫描动画资源
+  //    注意：没有动画不再 fatal！商业产品首启时 SD 上可能还没有表情包，
+  //    设备应继续运行（可配网/连接上位机上传），画面由主循环显示“NO CONTENT”提示
   bootStatus("Scanning animations...");
   animMgr.begin();
   if (!animMgr.hasAnimations()) {
-    fatal("NO ANIMATION", ANIM_ROOT_DIR);
+    Serial.println("[Main] 未找到任何动画资源（可稍后通过上位机上传）");
+    bootStatus("No animations - upload via PC");
+  } else {
+    Serial.printf("[Main] 找到 %d 个动画, 每个播 %d 遍后切换\n",
+                  animMgr.animationCount(), PLAYS_PER_GIF);
   }
-  Serial.printf("[Main] 找到 %d 个动画, 每个播 %d 遍后切换\n",
-                animMgr.animationCount(), PLAYS_PER_GIF);
 
-  // 4. 联网（电脑热点 -YIUK- → 手机热点 Yiuk → 无网模式）
+  // 4. 联网 / 配网（无网络配置或全部连不上 → 自动开热点配网）
   bootStatus("Connecting WiFi...");
   clockEnabled = clockMgr.begin();
-  if (!clockEnabled) {
+  if (clockMgr.needsProvisioning()) {
+    // 无网络配置 / 配置的网络全部连不上 → 自动开启配网热点
+    Serial.println("[Main] 进入配网模式（AP 热点）");
+    bootStatus("Setup mode - AP");
+    clockMgr.startSoftAP();              // 开热点 + 画配网信息屏
+    telemetry.begin(TELEMETRY_PORT);     // 配网模式下上位机也要能连
+  } else if (WiFi.status() == WL_CONNECTED) {
+    // 已联网（无论校时是否成功）都启动遥测服务
+    if (clockEnabled) bootStatus("WiFi ok - NTP synced");
+    else              bootStatus("WiFi ok - no clock");
+    telemetry.begin(TELEMETRY_PORT);
+  } else {
     Serial.println("[Main] 未连接网络，进入无网模式（正常播放表情包）");
     bootStatus("No WiFi - offline mode");
-  } else {
-    bootStatus("WiFi ok - NTP synced");
-  }
-
-  // 5. 遥测服务：Qt 上位机通过 TCP + JSON 获取状态（需已联网）
-  if (clockEnabled) {
-    telemetry.begin(TELEMETRY_PORT);
   }
 
   // 6. 进入系统
@@ -203,6 +222,7 @@ static void switchToEmoji() {
   modeStartMs = millis();
   lastClockDraw = 0;
   lcd.fillScreen(FRAME_BG_RGB565);
+  animMgr.resetNoContentFlag();    // 下一轮 update() 若仍无表情包则重画提示屏
 #if USE_STATUS_LED
   ledPlayMode = true;              // 灯效走“播放主题色”
 #endif
@@ -265,6 +285,7 @@ void loop() {
   clockMgr.poll();
 
   telemetry.handle();                 // 处理上位机 TCP 遥测请求（非阻塞）
+  webProv.handle();                   // 处理配网网页请求（非阻塞；未开热点时直接返回）
 
   // 表情包文件操作期间（上传/删除/重命名/刷新）：全屏文字提示 + 专心处理文件。
   // 提示画面在 showBusy() 里就地画好（删除/重命名/刷新是同步操作，期间 loop 无法运行）；
@@ -273,6 +294,19 @@ void loop() {
   if (telemetry.isBusy()) {
     delay(10);
     return;
+  }
+
+  // 配网(AP)模式：只显示配网信息屏，不进入正常播放
+  if (clockMgr.isApMode()) {
+    clockMgr.drawProvisioningScreen();   // 幂等：已画过则跳过
+    delay(10);
+    return;
+  }
+
+  // 时间屏幕可用状态实时同步（配网成功后由 false → true）
+  if (clockMgr.enabled() != clockEnabled) {
+    clockEnabled = clockMgr.enabled();
+    Serial.printf("[Main] 时间屏幕可用状态: %s\n", clockEnabled ? "可用" : "不可用");
   }
 
   // 上位机改了显示模式：先消费标志，再按新模式运行

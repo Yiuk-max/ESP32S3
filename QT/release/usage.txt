@@ -11,16 +11,10 @@
 ## 编译（Qt Creator）
 
 1. `Qt Creator` → `打开项目` → 选择本目录的 `CMakeLists.txt`
-2. 选择 Kit（例如 `Desktop Qt 6.7.2 MinGW 64-bit`），点 `配置项目`
+2. 选择 Kit（`Desktop Qt 6.11.1 MinGW 64-bit`），点 `配置项目`
 3. 按 `Ctrl+B` 构建，`Ctrl+R` 运行
 
-命令行编译（可选）：
-
-```bash
-mkdir build && cd build
-cmake .. -G "MinGW Makefiles" -DCMAKE_PREFIX_PATH=C:/Qt/6.7.2/mingw_64
-cmake --build .
-```
+> Qt / CMake 本机路径与命令行构建示例见 `QT/README.md`。
 
 ## 使用方法
 
@@ -29,31 +23,69 @@ cmake --build .
 2. 从串口日志里看板子 IP（`[Clock] 已连接 -YIUK-, IP=192.168.137.x`）。
 3. 上位机填 **板子 IP**（Windows 热点下第一块板子一般是 `192.168.137.2`）和端口 **9999**，点 `连接`。
 
-   > 程序是 **GUI 子系统**：启动没有黑框 cmd 控制台，关闭窗口即正常退出。
-   > 上传 GIF 时调用 `tools/run.bat` 的 cmd 窗口也会被隐藏（`CREATE_NO_WINDOW`）。
+      > 程序是 **GUI 子系统**：启动没有黑框 cmd 控制台，关闭窗口即正常退出。
+   > 上传 GIF 时调用的 `cmd` 窗口也会被隐藏。
 4. 连接成功后面板每秒自动刷新；下方日志区可看到往返的 JSON。
 5. 切到 **控制** 页面，可点选：
    - **背板 RGB 灯**：默认（跟随播放画面主题色）/ 彩虹渐变 / 白色渐变（呼吸）/ 关闭
-   - **显示模式**：双模式轮流（表情包 ↔ 时间屏幕）/ 表情包播放 / 时间屏幕
+   - **显示模式**：时间屏幕（**默认**）/ 表情包轮播 / 双模式轮流（表情包 ↔ 时间屏幕）/ 传感器面板
    点选后立即发送到板子，下方会显示“已应用”或“应用失败”。
 6. 切到 **表情包管理** 页面，可：
    - 查看板端 `/gifs` 下已装的表情包列表，点选自动下载第一帧预览；
+   - 点 **播放**：立即播放选中的表情包，**锁定该表情包循环播 10s 后自动切回原显示模式**（同 AI 调用逻辑，再点一次重新计时）；
    - 点 **上传 GIF**：选一个原始 `.gif` → 确认名称 → 上位机自动调用
      `tools/run.bat`（Python + Pillow + numpy）裁剪缩放到 160×160、降帧去重、
-     生成 `manifest.txt` 和帧序列，然后通过 TCP 上传到板子 SD 卡并热加载；
-
-
+          生成 `manifest.txt` 和帧序列，然后通过 TCP 上传到板子 SD 卡并热加载；
    - 点 **删除选中** 删除板端某个动画目录；
    - 点 **重命名** 修改板端动画的文件夹名（只允许字母/数字/_/-，改名后板子自动重扫）。
    > 上传依赖 Python 3 + Pillow + numpy，安装时务必勾选 *Add Python to PATH*。
    > 编译后 `tools/`（含 `gif_prepare.py` 与 `run.bat`）会自动复制到可执行文件旁。
+7. 切到 **AI 设置** 页面，可修改板端 AI 基础配置（存 `/ai_config.json`，重启不丢）：
+   - **模型商**（目前仅 DeepSeek）、**API 地址**（默认 `https://api.deepseek.com`）、
+     **模型**（`deepseek-chat` / `deepseek-reasoner`，可手动输入）、**API Key**（密码框，留空 = 不修改板端已有 Key）、
+     **AI 人格/系统提示词**；点页面右下角 **保存** 按钮即写回板端。
+   - 板端 **不把 API Key 明文回传**，界面只显示掩码（如 `sk-****xxxx`）。
+8. 切到 **AI 对话** 页面，可和板子的 AI 助手聊天（**对话由上位机直接 HTTPS 调 DeepSeek**）：
+   - **API Key 只使用板端保存的 Key**（Key 存在板子 `/ai_config.json`，`get_ai_config` 回传明文，
+     上位机日志对含 Key 的包已打码）。模型自动同步自板端 AI 配置（也可在 AI 设置页改）。
+      - 底部为 **web 聊天风格输入框**：Enter 发送、Shift+Enter 换行（支持多行自动增高）。
+   - AI 回复期间，顶部模型名 `deepseek` 右侧显示 **●●● 正在思考**（点点动画），回复完成后自动消失。
+   - AI 判定需要配表情包时，会通过 **function_calling** 调用 `play_emoji` 工具，
+     上位机解析出表情包名后发 `play_anim` 命令让板子立即播放。**内部工具调用不展示在对话区**
+     （成功播放无提示；参数无效/板子未连接/播放失败等异常才以红色提示显示）。
+     **临时播放**：锁定该表情包连续播 10s 后自动切回原显示模式；10s 内再次调用则切到新表情包并重新计时。
+     每次成功回复后会在气泡下方显示**总耗时**（含工具调用轮次）。
+9. 切到 **传感器面板** 页面，可把电脑硬件实时数据推上板子：
+   - 前置：本机运行 **Libre Hardware Monitor**（默认 http://localhost:8085/data.json）。
+      - 点 **刷新列表** 采集传感器；点右侧预览位置（CPU/GPU/RAM/DISK）后点左侧列表指派；
+     槽位标题会显示该传感器名（按宽度截断）。**再次点击已指派项 = 取消指派**（圆圈消失），
+     同一传感器换位置会自动移走。不指派会自动填常用默认值。
+     点 **应用并开始推送** 后按所选周期（默认 1s）周期推送。
+   - 板端槽位按 **k 键（cpu/gpu/ram/disk）定位**，未推送的槽位显示 `--`；**停止** 只停推送，
+     **清空板端** 发 `sensor_clear`（回时钟/表情包等需在“控制”页手动切换）。
+      - 需固件含 `SensorPanel`（见 `ESP32S3-USB/AnimationPlayer/`）。
+10. 切到 **配网** 页面，可管理板端保存的网络配置（存 `/wifi_config.json`，最多 3 个）：
+      - 板子无网络配置或全部连不上时，会自动开启配网热点 `esp32s3`（开放网络，无密码）并显示在 LCD 上；
+      - **手机/电脑连上该热点后，浏览器会自动弹出配网页**（captive portal；没自动弹就手动打开
+        `http://192.168.4.1`），输入你家/公司 Wi-Fi 名与密码点“保存并连接”即可（网页配网与上位机互不冲突）；
+      - 用本程序配网：连上热点后，**本程序会自动连接板子热点 IP 192.168.4.1 并自动进入本页**
+        （也可在“监控”页手动把板子 IP 填 192.168.4.1、端口 9999 后点连接）；
+        然后输入 Wi-Fi 名（SSID）与密码，点 **添加**，板子保存后自动退出热点并连接新网络（连接顺序 = 配置顺序，从上到下）；
+      - 点 **清空全部网络** 可清空板端配置，板子随即进入配网模式（当前连接会断开）；
+      - 连接板子时（监控页 `本地 IP` / 配网页提示条）会显示板子是否处于配网模式。
+
+## 本地配置（config.json）
+
+上位机启动时自动读取**可执行文件旁的 `config.json`**，没有则用默认参数新建一份；
+连接/修改后自动写回，重启沿用上次参数（`host`=上次板子 IP、`port`=遥测端口、`log_freq_ms`=日志刷新频率）。
+成功读到上次配置时启动会自动连接一次；删除该文件即恢复默认。
 
 ## 打包 / 发布（生成免安装 release）
 
 双击运行 `pack_release.bat`，自动完成全部打包流程：
 
 1. 自动定位 Qt / MinGW / CMake（找不到时编辑脚本顶部 `QT_PREFIX_OVERRIDE` / `MINGW_BIN_OVERRIDE` / `CMAKE_BIN_OVERRIDE` 手动指定）；
-2. 以 **Release** 模式构建（独立于 Qt Creator 的 Debug 构建目录，互不干扰）；
+2. 以 **Release** 模式构建；
 3. 用 `windeployqt` 收集 Qt 运行库（DLL + `platforms/` 等插件 + MinGW 编译器运行时）；
 4. 组装到 `release\`：exe + 运行库 + `tools\`（GIF 工具）+ `usage.txt`；
 5. 生成 `release\Esp32TelemetryPanel_v<版本号>.zip`，解压即用（目标机器无需装 Qt）。
@@ -67,10 +99,42 @@ cmake --build .
 
 ```json
 {"cmd":"get_status"}                              // 获取状态
-{"cmd":"set_mode","mode":"auto"}               // 显示模式：auto(轮流)/emoji/clock
+{"cmd":"set_mode","mode":"auto"}               // 显示模式：auto(轮流)/emoji/clock/sensor
 {"cmd":"set_led","style":"rainbow"}            // 灯效：default/rainbow/white_fade/off
+{"cmd":"get_ai_config"}                          // 读 AI 基础配置
+{"cmd":"set_ai_config","enabled":true,"vendor":"deepseek","base_url":"https://api.deepseek.com","model":"deepseek-chat","system_prompt":"..."}
+                                                // 写 AI 配置；api_key 字段缺失/为空=保留板端已有 Key
+{"cmd":"play_anim","name":"happy"}             // 立即播放 /gifs/happy（临时播 10s 后自动切回原模式）
+{"cmd":"sensor_batch","items":[
+    {"k":"cpu","v":65.0,"u":"%","min":0,"max":100,"s":"3.9 GHz · 62°C"},
+    {"k":"gpu","v":77.0,"u":"%","min":0,"max":100,"s":"2.1 W"},
+    {"k":"ram","v":8.4,"u":"GB","min":0,"max":16,"s":"8.4/16GB"},
+    {"k":"disk","v":200.0,"u":"GB","min":0,"max":512,"s":"200/512GB"}
+  ]}                                             // 传感器面板数据；槽位按 k 键定位，未出现的槽位板端自动清空(--)
+{"cmd":"sensor_clear"}                           // 清空板端传感器面板（回原模式需另发 set_mode）
+{"cmd":"get_wifi_config"}                        // 读板端网络配置列表（配网页用）
+{"cmd":"add_wifi_config","ssid":"mywifi","pass":"mypass"}
+                                                    // 新增/更新一个网络（最多 3 个；配网模式下保存后自动连接）
+{"cmd":"clear_wifi_config"}                      // 清空全部网络配置 → 板端进入配网模式
 {"cmd":"ping"}                                    // 连通性测试
 ```
+
+板子 → 上位机（网络配置响应，配网页用）：
+
+```json
+{"type":"wifi_config","count":2,"ap_mode":true,
+ "networks":[{"ssid":"mywifi","pass":"mypass"},{"ssid":"office","pass":"123456"}]}
+```
+
+> `ap_mode=true` = 板子当前处于配网热点模式（无网络配置或全部连不上）。
+
+板子 → 上位机（AI 配置响应）：
+
+```json
+{"type":"ai_config","config":{"enabled":true,"vendor":"deepseek","base_url":"https://api.deepseek.com","model":"deepseek-chat","api_key":"sk-实际明文Key","api_key_set":true,"api_key_masked":"sk-****xxxx","system_prompt":"..."}}
+```
+
+> `api_key` 为明文（Key 存板子，聊天页直接使用）；上位机日志区对含 Key 的 `ai_config` 包**打码**，不会显示明文。
 
 板子 → 上位机（控制指令确认，一行 JSON）：
 
@@ -88,8 +152,8 @@ cmake --build .
   "ts": 1720000000,
   "board": {
     "chip": "ESP32-S3", "cores": 2, "freq": 240,
-    "fw": "0.9.0", "mode": "auto", "led": "rainbow",
-    "uptime_ms": 123456, "local_ip": "192.168.137.2"
+        "fw": "0.10.0", "mode": "clock", "led": "rainbow",
+    "uptime_ms": 123456, "local_ip": "192.168.137.2", "ap": false
   },
   "memory": {
     "heap_total": 306672, "heap_free": 198000, "heap_min_free": 150000,
@@ -111,10 +175,11 @@ cmake --build .
 | --- | --- | --- |
 | board | chip / cores / freq | 芯片型号 / 核心数 / 主频 MHz |
 | board | fw | 固件版本（`config.h` 的 `FW_VERSION`） |
-| board | mode | 显示模式：`auto`(轮流) / `emoji`(表情包) / `clock`(时间) |
+| board | mode | 显示模式：`clock`(时间，默认) / `emoji`(表情包轮播) / `auto`(双模式轮流) / `sensor`(传感器面板) |
 | board | led | 灯效样式：`default` / `rainbow` / `white_fade` / `off` |
 | board | uptime_ms | 开机运行时长 ms |
-| board | local_ip | 板子本地 IP |
+| board | local_ip | 板子本地 IP（配网模式 = 热点 IP） |
+| board | ap | 板子是否处于配网热点(AP)模式（无网络配置或全部连不上时自动开启） |
 | memory | heap_total / heap_free / heap_min_free | 堆总量 / 当前空闲 / 历史最小空闲（字节） |
 | memory | psram_total / psram_free | PSRAM 总量 / 空闲（字节） |
 | storage | ready / total / used | SD 卡是否就绪 / 总容量 / 已用（字节） |
@@ -130,7 +195,14 @@ cmake --build .
 QT/
 ├── CMakeLists.txt          ← Qt Creator 打开这个（GUI 子系统 + 图标）
 ├── main.cpp                ← 程序入口
-├── MainWindow.h/.cpp       ← 面板 UI（监控页 + 控制页）+ 显示逻辑
+├── LocalConfig.h/.cpp      ← 本地配置（config.json：IP/端口/日志刷新频率，启动读取+变更保存）
+├── MainWindow.h            ← 主窗口类声明（所有成员/槽/控件指针）
+├── MainWindow.cpp          ← 构造函数 + 监控页 + 连接/状态/通用工具 + 全局右上角 toast
+├── MainWindowControlPage.cpp ← 控制页（灯效 / 显示模式 / 亮度）
+├── MainWindowWifiPage.cpp   ← 配网页（板端网络配置管理）
+├── MainWindowGifPage.cpp   ← 表情包管理页（列表 / 预览 / 播放 / 上传 / 删除）
+├── MainWindowAiPage.cpp    ← AI 设置页（基础配置读写）
+├── ChatPage.h/.cpp         ← AI 对话页（DeepSeek 聊天 + function_calling → 板子播表情包）
 ├── TelemetryClient.h/.cpp  ← TCP 客户端 + JSON 协议
 ├── tools/                  ← GIF 处理工具（gif_prepare.py + run.bat，构建后自动复制）
 ├── usage.txt               ← 随 release 发布的用户说明

@@ -11,25 +11,51 @@
 #include "AIConfig.h"
 #include "LCDManager.h"
 #include "SensorPanel.h"
+#include "NetworkConfig.h"
+#include "ClockManager.h"
 
 TelemetryServer telemetry;   // 全局实例定义
+
+// 当前有效 IP：配网(AP)模式返回热点 IP，否则返回 STA IP
+static IPAddress effIP() {
+  return (WiFi.getMode() & WIFI_AP) ? WiFi.softAPIP() : WiFi.localIP();
+}
+
+// JSON 字符串转义（网络名/密码可能含引号等；读取用 _extractParam 已支持，写回需转义）
+static String jsonEscapeStr(const String& s) {
+  String out;
+  out.reserve(s.length() + 8);
+  for (unsigned i = 0; i < s.length(); i++) {
+    char c = s[i];
+    switch (c) {
+      case '"':  out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\n': out += "\\n";  break;
+      case '\r': out += "\\r";  break;
+      case '\t': out += "\\t";  break;
+      default:   out += c;      break;
+    }
+  }
+  return out;
+}
 
 // ---------------------------------------------------------------------------
 // 启动 TCP 遥测服务（需在 WiFi 已连接后调用）
 // ---------------------------------------------------------------------------
 void TelemetryServer::begin(uint16_t port) {
   _port = port;
-  _lastIp = WiFi.localIP();
+  _lastIp = effIP();           // 配网(AP)模式 = 热点 IP
   _server.begin(port);
-  Serial.printf("[Telemetry] TCP 遥测服务已启动, 端口=%u\n", port);
+  Serial.printf("[Telemetry] TCP 遥测服务已启动, 端口=%u IP=%s\n", port, _lastIp.toString().c_str());
 }
 
 // ---------------------------------------------------------------------------
 // 主循环每轮调用：接受客户端 / 读命令 / 回复 / 统计速率（全非阻塞）
 // ---------------------------------------------------------------------------
 void TelemetryServer::handle() {
-  // 网络掉线：断开客户端、不接收新连接（WiFi 恢复后服务自动继续工作）
-  if (WiFi.status() != WL_CONNECTED) {
+  // 网络掉线：断开客户端、不接收新连接（WiFi 恢复后服务自动继续工作）。
+  // 配网(AP)模式下 STA 未连接，但服务端照常工作（上位机连热点配网）
+  if (!(WiFi.getMode() & WIFI_AP) && WiFi.status() != WL_CONNECTED) {
     if (_uploadActive) _uploadActive = false;
     if (_busy) hideBusy();           // 掉线中途的文件操作中止，恢复画面
     if (_client) {
@@ -44,7 +70,7 @@ void TelemetryServer::handle() {
   // 2) 重连失败时 _connectWifi 会 WiFi.mode(WIFI_OFF)，销毁网卡连带监听 socket 一起失效，
   //    此时即使重连回同一网络(IP 相同)，服务端也不再监听，需要重建。
   // 否则上位机按屏幕上的新 IP 也连不上（端口无人监听）。
-  IPAddress ip = WiFi.localIP();
+  IPAddress ip = effIP();
   if (!_server || ip != _lastIp) {
     _lastIp = ip;
     _server.end();                    // 关闭旧监听 socket（幂等）
@@ -178,6 +204,23 @@ void TelemetryServer::_ack(const String& cmd, bool ok) {
   _sendLine(j);
 }
 
+// 网络配置列表（配网页用）：{"type":"wifi_config","count":N,"ap_mode":bool,
+//                           "networks":[{"ssid":..,"pass":..},...]}
+void TelemetryServer::_sendWifiConfig() {
+  String j = "{\"type\":\"wifi_config\",\"count\":";
+  j += String(wifiConfigCount);
+  j += ",\"ap_mode\":";
+  j += clockMgr.isApMode() ? "true" : "false";
+  j += ",\"networks\":[";
+  for (int i = 0; i < wifiConfigCount; i++) {
+    if (i) j += ",";
+    j += "{\"ssid\":\"" + jsonEscapeStr(wifiConfigs[i].ssid) +
+         "\",\"pass\":\"" + jsonEscapeStr(wifiConfigs[i].pass) + "\"}";
+  }
+  j += "]}";
+  _sendLine(j);
+}
+
 // 全屏文字提示“正在上传/删除/重命名...”（同步操作期间 loop 无法运行，必须就地画）。
 // 用英文：TFT_eSPI 默认字库只有 ASCII，中文会显示乱码。
 void TelemetryServer::showBusy(const char* msg) {
@@ -266,6 +309,20 @@ void TelemetryServer::_handleCommand(const String& line) {
     _uploadActive = false;               // 上传会话结束
     hideBusy();                          // 完成后恢复画面（动画自动重画）
     _ack("reload_anims", true);
+  } else if (cmd == "get_wifi_config") {   // 读板端网络配置列表（配网页用）
+    _sendWifiConfig();
+  } else if (cmd == "add_wifi_config") {   // 新增/更新一个网络（最多 3 个；配网模式下成功后自动连接）
+    String ssid = _extractParam(line, "ssid");
+    String pass = _extractParam(line, "pass");
+    bool ok = wifiConfigAdd(ssid, pass);
+    _ack("add_wifi_config", ok);
+    if (ok && clockMgr.isApMode()) {
+      clockMgr.requestApplyProvisioning();  // 配网模式：稍后退出热点并尝试连接新网络
+    }
+  } else if (cmd == "clear_wifi_config") { // 清空全部网络配置 → 稍后进入配网模式
+    wifiConfigClear();
+    _ack("clear_wifi_config", true);
+    if (!clockMgr.isApMode()) clockMgr.requestEnterProvisioning();
   } else if (cmd == "get_ai_config") {  // 读 AI 基础配置（key 只回掩码）
     _sendLine("{\"type\":\"ai_config\",\"config\":" + aiConfigToJson() + "}");
   } else if (cmd == "set_ai_config") {  // 写 AI 基础配置（api_key 为空=保留原 key）
@@ -548,8 +605,10 @@ void TelemetryServer::_sendStatus() {
   j += ",\"uptime_ms\":";
   j += String((unsigned long)millis());
   j += ",\"local_ip\":\"";
-  j += WiFi.localIP().toString();
-  j += "\"}";
+  j += effIP().toString();
+  j += "\",\"ap\":";
+  j += (WiFi.getMode() & WIFI_AP) ? "true" : "false";
+  j += "}";
 
   // ---- memory：内存使用 ----
   j += ",\"memory\":{\"heap_total\":";

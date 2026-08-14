@@ -31,6 +31,9 @@
 #include <QCheckBox>
 #include <QCoreApplication>
 #include <QResizeEvent>
+#include <QTableWidget>
+#include <QHeaderView>
+#include <QNetworkInterface>
 
 MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent)
@@ -72,6 +75,7 @@ MainWindow::MainWindow(QWidget* parent)
 
     // 五个页面：监控 / 控制 / 表情包管理 / AI 设置 / AI 对话
     QTabWidget* tabs = new QTabWidget(central);
+    m_tabs = tabs;   // 自动切到“配网”页用
     QWidget* monPage = new QWidget(tabs);
     QVBoxLayout* monLay = new QVBoxLayout(monPage);
     monLay->addWidget(connBox);
@@ -83,6 +87,8 @@ MainWindow::MainWindow(QWidget* parent)
     tabs->addTab(buildAiPage(), QStringLiteral("AI 设置"));
     tabs->addTab(buildChatPage(), QStringLiteral("AI 对话"));
     tabs->addTab(buildSensorPage(), QStringLiteral("传感器面板"));
+    m_wifiPage = buildWifiPage();
+    tabs->addTab(m_wifiPage, QStringLiteral("配网"));
     // 顶部标签：选中态加蓝色下划线 + 浅蓝底，避免与页面内容混淆
     tabs->setStyleSheet(QStringLiteral(R"(
         QTabBar::tab {
@@ -150,6 +156,11 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_deleteBtn,  &QPushButton::clicked, this, &MainWindow::onDeleteAnim);
     connect(m_aiSaveBtn,  &QPushButton::clicked, this, &MainWindow::onAiSaveClicked);
 
+    // 配网页
+    connect(m_client, &TelemetryClient::wifiConfigReceived, this, &MainWindow::onWifiConfigReceived);
+    connect(m_wifiAddBtn,   &QPushButton::clicked, this, &MainWindow::onAddWifiClicked);
+    connect(m_wifiClearBtn, &QPushButton::clicked, this, &MainWindow::onClearWifiClicked);
+
     // AI 对话页：板端动画列表同步给聊天页（注入 system prompt，供 AI 准确调用 play_emoji）
     connect(m_client, &TelemetryClient::animListReceived, m_chatPage, &ChatPage::onBoardAnimList);
     // AI 对话页：右上角 toast（未连接等）统一由主窗口显示
@@ -168,6 +179,13 @@ MainWindow::MainWindow(QWidget* parent)
         }
     });
     upTimer->start(1000);
+
+    // 配网自动探测：未连接且本机处于设备热点网段(192.168.4.x)时，
+    // 自动尝试连接板子热点 IP 192.168.4.1 → 连上后自动切到“配网”页
+    m_provProbeTimer = new QTimer(this);
+    m_provProbeTimer->setInterval(5000);
+    connect(m_provProbeTimer, &QTimer::timeout, this, &MainWindow::onProvProbeTimeout);
+    m_provProbeTimer->start();
 
     // ---- 全局右上角 toast 弹窗（挂在主窗口上，可覆盖 tab 栏区域） ----
     m_toastHost = new QWidget(this);
@@ -306,10 +324,13 @@ void MainWindow::onConnectClicked() {
     m_localCfg.host = host;
     m_localCfg.port = m_portSpin->value();
     saveLocalConfig();
+    m_autoProvProbe = false;   // 手动连接：失败按正常报错处理
     m_client->connectToHost(host, static_cast<quint16>(m_portSpin->value()));
 }
 
 void MainWindow::onClientConnected() {
+    m_autoProvProbe = false;    // 连接成功（无论手动/自动探测）
+    m_boardApMode = false;      // 待 status/wifi_config 回报最新 AP 状态
     setConnState("已连接", "#2ecc71");
     m_connectBtn->setText("断开");
     m_hostEdit->setEnabled(false);
@@ -343,6 +364,15 @@ void MainWindow::onClientConnected() {
 
     // 传感器面板页：启用推送相关控件
     if (m_sensorPage) m_sensorPage->onClientConnected();
+
+    // 配网页：启用控件并读取板端网络配置
+    m_wifiSsidEdit->setEnabled(true);
+    m_wifiPassEdit->setEnabled(true);
+    m_wifiAddBtn->setEnabled(true);
+    m_wifiClearBtn->setEnabled(true);
+    m_wifiStatus->setText("已连接，正在读取板端网络配置...");
+    m_wifiStatus->setStyleSheet(QString());
+    m_client->requestWifiConfig();
 }
 
 void MainWindow::onClientDisconnected() {
@@ -382,6 +412,21 @@ void MainWindow::onClientDisconnected() {
     // 传感器面板页：停止推送、禁用按钮（LHM 采集仍可用）
     if (m_sensorPage) m_sensorPage->onClientDisconnected();
 
+    // 配网页复位
+    m_wifiSsidEdit->setEnabled(false);
+    m_wifiPassEdit->setEnabled(false);
+    m_wifiAddBtn->setEnabled(false);
+    m_wifiClearBtn->setEnabled(false);
+    m_wifiSsidEdit->clear();
+    m_wifiPassEdit->clear();
+    m_wifiTable->setRowCount(0);
+    m_wifiApLabel->setText("未连接");
+    m_wifiApLabel->setStyleSheet(QString());
+    m_wifiStatus->setText("未连接。设备首次使用：连上设备热点 esp32s3（开放网络）后，"
+                          "本程序会自动连接 192.168.4.1 并进入本页配网。");
+    m_wifiStatus->setStyleSheet(QString());
+    m_boardApMode = false;
+
     // 清空面板
     m_chipLabel->setText("--");
     m_coreFreqLabel->setText("--");
@@ -402,8 +447,47 @@ void MainWindow::onClientDisconnected() {
 }
 
 void MainWindow::onClientError(const QString& message) {
+    // 配网自动探测的失败连接：不刷红、日志节流（每 60s 一条），避免每 5s 一次刷屏
+    if (m_autoProvProbe) {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (now - m_lastAutoProvErrLog >= 60000) {
+            m_lastAutoProvErrLog = now;
+            onLog(QStringLiteral("[配网] 自动连接 192.168.4.1:%1 失败（%2），将继续重试")
+                      .arg(m_portSpin->value()).arg(message));
+        }
+        return;
+    }
     setConnState("连接失败", "#e74c3c");
     onLog(QStringLiteral("[连接] 错误: %1").arg(message));
+}
+
+// 配网自动探测：本机已连上设备热点网段(192.168.4.x) 且未连接时，
+// 自动连板子热点 IP 192.168.4.1（开放热点，连上后即进入配网页）
+void MainWindow::onProvProbeTimeout() {
+    if (m_client->isConnected() || m_client->isConnecting()) return;
+    if (!onProvisioningNetwork()) return;              // 不在设备热点网段：不探测
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (now - m_lastProvProbeAt < 10000) return;       // 节流：最多 10s 一次
+    m_lastProvProbeAt = now;
+    m_autoProvProbe = true;                            // 标记为自动探测连接（失败不刷屏）
+    m_client->connectToHost(QStringLiteral("192.168.4.1"),
+                            static_cast<quint16>(m_portSpin->value()));
+}
+
+// 本机任意网卡是否持有 192.168.4.x 的 IPv4 地址
+// （板子配网热点默认网段：连上 esp32s3 后本机会被分配 192.168.4.2+，热点 IP 即 .1）
+bool MainWindow::onProvisioningNetwork() const {
+    const QList<QNetworkInterface> ifaces = QNetworkInterface::allInterfaces();
+    for (const QNetworkInterface& iface : ifaces) {
+        if (!(iface.flags() & QNetworkInterface::IsUp)) continue;
+        if (iface.flags() & QNetworkInterface::IsLoopBack) continue;
+        const QList<QNetworkAddressEntry> entries = iface.addressEntries();
+        for (const QNetworkAddressEntry& e : entries) {
+            if (e.ip().protocol() != QAbstractSocket::IPv4Protocol) continue;
+            if (e.ip().toString().startsWith(QStringLiteral("192.168.4."))) return true;
+        }
+    }
+    return false;
 }
 
 void MainWindow::onStatusReceived(const StatusData& s) {
@@ -419,6 +503,24 @@ void MainWindow::onStatusReceived(const StatusData& s) {
         m_modeLabel->setText(modeText.isEmpty() ? "--" : modeText);
     }
     m_ipLabel->setText(s.localIp.isEmpty() ? "--" : s.localIp);
+
+    // 配网页：板端是否处于配网(AP)热点模式
+    // 上升沿（由非配网 → 配网）自动切到“配网”页，用户可直接添加 Wi-Fi
+    if (s.apMode) {
+        if (!m_boardApMode) {
+            m_boardApMode = true;
+            if (m_tabs && m_wifiPage) {
+                m_tabs->setCurrentWidget(m_wifiPage);
+                showToast(QStringLiteral("板端处于配网模式，请在本页添加 Wi-Fi"), false);
+            }
+        }
+        m_wifiApLabel->setText(QStringLiteral("⚠ 板端处于配网热点模式（无网络配置或全部连不上）"));
+        m_wifiApLabel->setStyleSheet(QStringLiteral("color:#b45309;background:#fef3c7;border-radius:4px;padding:6px 10px;font-weight:600;"));
+    } else {
+        m_boardApMode = false;
+        m_wifiApLabel->setText(QStringLiteral("板端已联网（非配网模式）"));
+        m_wifiApLabel->setStyleSheet(QStringLiteral("color:#16a34a;background:#ecfdf5;border-radius:4px;padding:6px 10px;"));
+    }
 
     m_uptimeMs = static_cast<qint64>(s.uptimeMs);
     m_uptimeLabel->setText(formatUptime(s.uptimeMs));
@@ -531,6 +633,32 @@ void MainWindow::onCommandAcked(const QString& cmd, bool ok) {
     // AI function_calling：板子确认开始播放指定表情包
     if (cmd == "play_anim") {
         if (m_chatPage) m_chatPage->notifyPlayAnimResult(ok);
+        return;
+    }
+    // 配网页：新增/更新网络配置的 ack
+    if (cmd == "add_wifi_config") {
+        if (ok) {
+            m_wifiStatus->setText("✓ 已保存，板端正在连接新网络...");
+            m_wifiStatus->setStyleSheet(QStringLiteral("color:#2ecc71;"));
+            m_wifiSsidEdit->clear();
+            m_wifiPassEdit->clear();
+            m_client->requestWifiConfig();   // 回读最新配置（含配网模式状态）
+        } else {
+            m_wifiStatus->setText("✗ 添加失败（名称非法或已满 3 个）");
+            m_wifiStatus->setStyleSheet(QStringLiteral("color:#e74c3c;"));
+        }
+        return;
+    }
+    // 配网页：清空网络配置的 ack（清空后板端进入配网模式，连接会断开）
+    if (cmd == "clear_wifi_config") {
+        if (ok) {
+            m_wifiStatus->setText("✓ 已清空，板端进入配网模式（断连后连接设备热点 esp32s3）");
+            m_wifiStatus->setStyleSheet(QStringLiteral("color:#2ecc71;"));
+            m_client->requestWifiConfig();
+        } else {
+            m_wifiStatus->setText("✗ 清空失败");
+            m_wifiStatus->setStyleSheet(QStringLiteral("color:#e74c3c;"));
+        }
         return;
     }
     // 预览取帧失败：再试一次根目录直放的帧（旧工具可能没建 frames/ 子目录）

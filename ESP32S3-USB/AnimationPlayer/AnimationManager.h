@@ -42,6 +42,9 @@ public:
   // 最近一次 update() 是否画了新帧（主循环据此把底部 IP 叠回动画上）
   bool frameDrawn = false;
 
+  // 无动画提示屏复位：切回表情包模式 / begin() 重扫后调用，下一帧 update() 重画提示
+  void resetNoContentFlag() { noContentDrawn = false; }
+
   // 锁定播放（临时播放用）：为 true 时 update() 播满 PLAYS_PER_GIF 遍后
   // 不切下一个，而是继续循环播放同一个动画；
   // 由 play_anim 置位、主循环临时播放结束/手动切模式时复位、begin() 兜底复位。
@@ -68,6 +71,7 @@ private:
   int       loopCount = 0;         // 当前动画已播放遍数
   uint32_t  lastFrameTime = 0;
   bool      playing = false;
+  bool      noContentDrawn = false;   // 无动画提示屏是否已画（幂等）
 
   void loadManifest(Animation& anim);   // 解析 manifest.txt
   bool drawFrame(const Animation& anim, int idx); // 解码并绘制一帧

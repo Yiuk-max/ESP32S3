@@ -72,6 +72,9 @@ TelemetryClient::~TelemetryClient() = default;
 bool TelemetryClient::isConnected() const {
     return m_socket->state() == QAbstractSocket::ConnectedState;
 }
+bool TelemetryClient::isConnecting() const {
+    return m_socket->state() == QAbstractSocket::ConnectingState;
+}
 
 void TelemetryClient::connectToHost(const QString& host, quint16 port) {
     if (isConnected()) return;
@@ -110,6 +113,22 @@ void TelemetryClient::setLedStyle(const QString& style) {
 
 void TelemetryClient::setBrightness(int level) {
     sendLine(QStringLiteral("{\"cmd\":\"set_brightness\",\"level\":%1}").arg(level));
+}
+
+// ---------------------------------------------------------------
+// 配网（网络配置）
+// ---------------------------------------------------------------
+void TelemetryClient::requestWifiConfig() {
+    sendLine(QStringLiteral("{\"cmd\":\"get_wifi_config\"}"));
+}
+
+void TelemetryClient::addWifiConfig(const QString& ssid, const QString& pass) {
+    sendLine(QStringLiteral("{\"cmd\":\"add_wifi_config\",\"ssid\":\"%1\",\"pass\":\"%2\"}")
+                 .arg(jsonEscape(ssid), jsonEscape(pass)));
+}
+
+void TelemetryClient::clearWifiConfig() {
+    sendLine(QStringLiteral("{\"cmd\":\"clear_wifi_config\"}"));
 }
 
 // ---------------------------------------------------------------
@@ -404,6 +423,22 @@ void TelemetryClient::handleIncoming(const QByteArray& data) {
     }
     if (type == QStringLiteral("error")) {
         emit logMessage(QStringLiteral("[协议] 板子报错: %1").arg(root.value(QStringLiteral("msg")).toString()));
+        return;
+    }
+    if (type == QStringLiteral("wifi_config")) {
+        QList<WifiConfigItem> items;
+        const QJsonArray arr = root.value(QStringLiteral("networks")).toArray();
+        for (const QJsonValue& v : arr) {
+            const QJsonObject o = v.toObject();
+            WifiConfigItem it;
+            it.ssid = o.value(QStringLiteral("ssid")).toString();
+            it.pass = o.value(QStringLiteral("pass")).toString();
+            items << it;
+        }
+        const bool ap = root.value(QStringLiteral("ap_mode")).toBool();
+        emit logMessage(QStringLiteral("[协议] 网络配置: %1 个, AP模式=%2")
+                            .arg(items.size()).arg(ap ? QStringLiteral("是") : QStringLiteral("否")));
+        emit wifiConfigReceived(items, ap);
         return;
     }
     if (type == QStringLiteral("ai_config")) {
