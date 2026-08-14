@@ -22,6 +22,7 @@ class QCheckBox;
 class QVBoxLayout;
 class QResizeEvent;
 class ChatPage;
+class MainWindowSensorPage;
 
 // 主面板：连接控制 + 四块状态显示（基本状态 / 内存 / 存储 / 网络）+ 通信日志
 class MainWindow : public QMainWindow {
@@ -72,6 +73,7 @@ private:
     QWidget* buildGifPage();         // 第三个页面：表情包管理(上传/预览/删除)
     QWidget* buildAiPage();          // 第四个页面：AI 基础配置
     QWidget* buildChatPage();        // 第五个页面：AI 对话(function_calling)
+    QWidget* buildSensorPage();      // 第六个页面：传感器面板(LHM→板子)
 
     void setConnState(const QString& text, const QString& color);
     void setControlEnabled(bool en);      // 控制页控件随连接状态启用/禁用
@@ -169,6 +171,9 @@ private:
 
     // AI 对话页
     ChatPage* m_chatPage = nullptr;
+
+    // 传感器面板页（第六个 Tab）
+    MainWindowSensorPage* m_sensorPage = nullptr;
 
     // 全局右上角 toast 弹窗（挂在主窗口上，可覆盖 tab 栏区域）
     QWidget*     m_toastHost = nullptr;

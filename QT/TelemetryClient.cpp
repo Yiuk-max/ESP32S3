@@ -155,6 +155,33 @@ void TelemetryClient::renameAnimation(const QString& oldName, const QString& new
 void TelemetryClient::playAnimation(const QString& name) {
     sendLine(QStringLiteral("{\"cmd\":\"play_anim\",\"name\":\"%1\"}").arg(name));
 }
+
+// ---------------------------------------------------------------
+// 传感器面板
+// ---------------------------------------------------------------
+// 推送 1~5 行传感器数据：{"cmd":"sensor_batch","items":[{n,v,u,min,max,a},...]}
+void TelemetryClient::sendSensorBatch(const QList<SensorRowItem>& rows) {
+    QString j = QStringLiteral("{\"cmd\":\"sensor_batch\",\"items\":[");
+    for (int i = 0; i < rows.size(); ++i) {
+        if (i) j += ',';
+        const SensorRowItem& r = rows.at(i);
+        j += QStringLiteral("{\"n\":\"%1\",\"v\":%2,\"u\":\"%3\",\"min\":%4,\"max\":%5,\"a\":\"%6\"}")
+                 .arg(jsonEscape(r.name))
+                 .arg(QString::number(r.value, 'g', 4))      // 数字走 QString::number，本地化无关
+                 .arg(jsonEscape(r.unit))
+                 .arg(QString::number(r.minV, 'g', 4))
+                 .arg(QString::number(r.maxV, 'g', 4))
+                 .arg(jsonEscape(r.additional));
+    }
+    j += QStringLiteral("]}");
+    sendLine(j);
+}
+
+// 清空板端传感器行（恢复默认显示模式）
+void TelemetryClient::clearSensorPanel() {
+    sendLine(QStringLiteral("{\"cmd\":\"sensor_clear\"}"));
+}
+
 void TelemetryClient::fetchFile(const QString& path) {
     // 切换预览目标时清掉旧的下载状态，避免串数据
     m_fetchActive = false;

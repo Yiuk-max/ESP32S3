@@ -5,6 +5,7 @@
 //   MainWindowAiPage.cpp       AI 设置页
 #include "MainWindow.h"
 #include "ChatPage.h"
+#include "MainWindowSensorPage.h"
 
 #include <QLineEdit>
 #include <QSpinBox>
@@ -81,6 +82,7 @@ MainWindow::MainWindow(QWidget* parent)
     tabs->addTab(buildGifPage(), QStringLiteral("表情包管理"));
     tabs->addTab(buildAiPage(), QStringLiteral("AI 设置"));
     tabs->addTab(buildChatPage(), QStringLiteral("AI 对话"));
+    tabs->addTab(buildSensorPage(), QStringLiteral("传感器面板"));
     // 顶部标签：选中态加蓝色下划线 + 浅蓝底，避免与页面内容混淆
     tabs->setStyleSheet(QStringLiteral(R"(
         QTabBar::tab {
@@ -152,6 +154,10 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_client, &TelemetryClient::animListReceived, m_chatPage, &ChatPage::onBoardAnimList);
     // AI 对话页：右上角 toast（未连接等）统一由主窗口显示
     connect(m_chatPage, &ChatPage::toastRequested, this, &MainWindow::showToast);
+
+    // 传感器面板页：toast / 日志统一由主窗口显示
+    connect(m_sensorPage, &MainWindowSensorPage::toastRequested, this, &MainWindow::showToast);
+    connect(m_sensorPage, &MainWindowSensorPage::logRequested, this, &MainWindow::onLog);
 
     // 运行时长本地走秒（两次状态之间也连续走动）
     QTimer* upTimer = new QTimer(this);
@@ -334,6 +340,9 @@ void MainWindow::onClientConnected() {
     m_aiPrompt->setEnabled(true);
     m_aiSaveBtn->setEnabled(true);
     m_client->requestAiConfig();   // 回读板端配置
+
+    // 传感器面板页：启用推送相关控件
+    if (m_sensorPage) m_sensorPage->onClientConnected();
 }
 
 void MainWindow::onClientDisconnected() {
@@ -369,6 +378,9 @@ void MainWindow::onClientDisconnected() {
     m_aiApiKey->clear();
     m_aiKeyState->setText("板端未设置 API Key");
     m_aiStatus->setText("未连接：连接后在此修改 AI 配置");
+
+    // 传感器面板页：停止推送、禁用按钮（LHM 采集仍可用）
+    if (m_sensorPage) m_sensorPage->onClientDisconnected();
 
     // 清空面板
     m_chipLabel->setText("--");
@@ -474,10 +486,16 @@ void MainWindow::onStatusReceived(const StatusData& s) {
     // 正在拖滑块时跳过，避免 3 秒轮询把滑块拽回去（松手后以用户设置值为准）
     if (!m_brightnessSlider->isSliderDown())
         m_brightnessSlider->setValue(qBound(0, s.brightness, 255));
+
+    // 传感器面板页：底部状态栏（UPTIME / IP / USB）用板端数据
+    if (m_sensorPage) m_sensorPage->onStatusData(s);
 }
 
 // 板子确认了控制指令（按命令分发给各页面状态标签）
 void MainWindow::onCommandAcked(const QString& cmd, bool ok) {
+    // 板端不认识的命令（如旧固件对 sensor_* 的应答）：忽略，避免控制页刷红
+    if (cmd == "unknown") return;
+
     // 删除动画：成功则刷新列表
     if (cmd == "del_anim") {
         if (ok) {
@@ -534,6 +552,9 @@ void MainWindow::onCommandAcked(const QString& cmd, bool ok) {
         m_ctrlStatus->setText(QStringLiteral("✗ %1 应用失败（参数不识别）").arg(name));
         m_ctrlStatus->setStyleSheet(QStringLiteral("color:#e74c3c;"));
     }
+
+    // 传感器面板页：同步 set_mode / sensor_clear / sensor_batch 的 ack
+    if (m_sensorPage) m_sensorPage->onCommandAcked(cmd, ok);
 }
 
 void MainWindow::onLog(const QString& line) {
@@ -579,6 +600,14 @@ void MainWindow::saveLocalConfig() {
 QWidget* MainWindow::buildChatPage() {
     m_chatPage = new ChatPage(m_client, this);
     return m_chatPage;
+}
+
+// ---------------------------------------------------------------
+// 第六个页面：传感器面板（LHM 采集 → sensor_batch 推送板子）
+// ---------------------------------------------------------------
+QWidget* MainWindow::buildSensorPage() {
+    m_sensorPage = new MainWindowSensorPage(m_client, this);
+    return m_sensorPage;
 }
 
 QString MainWindow::toolsDir() const {

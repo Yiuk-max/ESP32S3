@@ -50,6 +50,16 @@ struct StatusData {
     quint64 sdFree() const    { return sdTotal >= sdUsed      ? sdTotal    - sdUsed     : 0; }
 };
 
+// 传感器面板：一行（与板端 SensorRow 一一对应）
+struct SensorRowItem {
+    QString name;        // 显示名（板端限制 ≤19 字符，ASCII，禁 \" \n , { }）
+    double  value = 0;   // 当前数值
+    QString unit;        // 单位（板端限制 ≤3 字符）
+    double  minV = 0;    // 进度条量程下限
+    double  maxV = 100;  // 进度条量程上限
+    QString additional;  // 附加说明（协议预留，本期留空）
+};
+
 // AI 基础配置（与板端 get_ai_config 的 config 段一一对应；api_key 只回掩码）
 struct AiConfigData {
     bool valid = false;
@@ -94,6 +104,10 @@ public slots:
     void renameAnimation(const QString& oldName, const QString& newName); // 重命名板端动画
     void fetchFile(const QString& path);           // 下载板端文件(预览第一帧用)
     void playAnimation(const QString& name);       // 立即播放指定动画（AI function_calling）
+
+    // ---- 传感器面板 ----
+    void sendSensorBatch(const QList<SensorRowItem>& rows);  // 推送 1~5 行传感器数据
+    void clearSensorPanel();                       // 清空板端传感器行
 
 signals:
     void connected();

@@ -24,6 +24,12 @@ add_executable(Esp32TelemetryPanel
     MainWindowControlPage.cpp
     MainWindowGifPage.cpp
     MainWindowAiPage.cpp
+    MainWindowSensorPage.h
+    MainWindowSensorPage.cpp
+    SensorPanelPreview.h
+    SensorPanelPreview.cpp
+    SensorFetcher.h
+    SensorFetcher.cpp
     ChatPage.h
     ChatPage.cpp
     TelemetryClient.h
