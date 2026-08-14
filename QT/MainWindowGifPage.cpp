@@ -42,14 +42,17 @@ QWidget* MainWindow::buildGifPage() {
 
     QHBoxLayout* btns = new QHBoxLayout;
     m_refreshBtn = new QPushButton("刷新", left);
+    m_playBtn    = new QPushButton("播放", left);
     m_uploadBtn  = new QPushButton("上传 GIF", left);
     m_renameBtn  = new QPushButton("重命名", left);
     m_deleteBtn  = new QPushButton("删除", left);
     m_refreshBtn->setEnabled(false);
+    m_playBtn->setEnabled(false);
     m_uploadBtn->setEnabled(false);
     m_renameBtn->setEnabled(false);
     m_deleteBtn->setEnabled(false);
     btns->addWidget(m_refreshBtn);
+    btns->addWidget(m_playBtn);
     btns->addWidget(m_uploadBtn);
     btns->addWidget(m_renameBtn);
     btns->addWidget(m_deleteBtn);
@@ -108,6 +111,20 @@ void MainWindow::onAnimSelected(int row) {
 
 void MainWindow::onRefreshAnims() {
     m_client->requestAnimList();
+}
+
+// 播放选中动画：板端临时播放 10s 后自动切回原模式（与 AI play_anim 同一逻辑）
+void MainWindow::onPlayAnim() {
+    if (!m_client->isConnected()) {
+        m_animStatus->setText("未连接：先连接板子再播放");
+        return;
+    }
+    QListWidgetItem* it = m_animList->currentItem();
+    if (!it) {
+        m_animStatus->setText("请先在列表中选择要播放的动画");
+        return;
+    }
+    m_client->playAnimation(it->text());
 }
 
 void MainWindow::onDeleteAnim() {

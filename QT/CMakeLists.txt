@@ -17,6 +17,8 @@ find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets Network)
 
 add_executable(Esp32TelemetryPanel
     main.cpp
+    LocalConfig.h
+    LocalConfig.cpp
     MainWindow.h
     MainWindow.cpp
     MainWindowControlPage.cpp

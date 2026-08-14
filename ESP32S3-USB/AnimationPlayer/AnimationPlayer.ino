@@ -188,7 +188,7 @@ void setup() {
   lcd.fillScreen(FRAME_BG_RGB565);   // 清掉开机 loading 屏
 
 #if USE_STATUS_LED
-  ledPlayMode = true;   // 默认双模式轮流，从表情包开始 → 灯效走播放主题色
+  ledPlayMode = false;  // 默认时间屏幕 → 灯效走非播放（呼吸/按灯效样式）；首轮 loop 会再校准
 #endif
   modeStartMs = millis();
   Serial.println("[Main] 开始播放");
@@ -262,54 +262,84 @@ void loop() {
   // 上位机改了显示模式：先消费标志，再按新模式运行
   if (appControl.modeChanged) {
     appControl.modeChanged = false;
+    if (appControl.tempEmojiActive) {
+      appControl.tempEmojiActive = false;
+      animMgr.lockPlayback = false;   // 手动切模式 → 取消临时播放并解锁
+    }
     if (appControl.mode == APP_AUTO) {
       switchToEmoji();               // 回到双模式轮流：从表情包重新开始
     }
     Serial.println("[Main] 上位机设置显示模式");
   }
 
-  // 按显示模式运行
-  switch (appControl.mode) {
-    case APP_EMOJI:                  // 只播放表情包
-      switchToEmoji();
-      updateEmoji();
-      break;
-
-    case APP_CLOCK:                  // 只显示时间屏幕
-      switchToClock();
-      if (clockEnabled) {
-        if (now - lastClockDraw >= 500) {
-          lastClockDraw = now;
-          clockMgr.draw();
-        }
+  // 临时表情包播放（AI function_calling / 上位机“播放”按钮触发）：
+  // 播满 TEMP_EMOJI_PLAY_MS(10s) 后自动切回原模式；播放期间再次触发则重新计时。
+  if (appControl.tempEmojiActive) {
+    if (now >= appControl.tempEmojiEndMs) {          // 时间到 → 切回原模式
+      appControl.tempEmojiActive = false;
+      animMgr.lockPlayback = false;                 // 解锁：恢复普通轮播
+      if (appControl.mode == APP_CLOCK) {
+        switchToClock();                            // 原模式=时间屏幕 → 回时钟
       } else {
-        static bool noNetShown = false;   // 无网：提示一次
-        if (!noNetShown) {
-          noNetShown = true;
-          lcd.drawMessage("NO WIFI", "CLOCK DISABLED");
-        }
+        switchToEmoji();                            // auto/emoji → 回表情包轮播
+        if (appControl.mode == APP_AUTO) modeStartMs = millis();  // auto：重新开始一轮轮换
       }
-      break;
-
-    case APP_AUTO:
-    default:                         // 表情包 ↔ 时间屏幕 轮流
-      if (!clockEnabled) {           // 没网：一直播表情包
+      Serial.println("[Main] 临时表情包播放结束，恢复原模式");
+    } else {
+      // 临时播放中：确保画面在表情包（playByName 已画好第一帧，这里不清屏避免闪烁）
+      animMgr.lockPlayback = true;    // 防御：保证 10s 内始终循环同一个表情包
+      if (appMode != 0) {
+        appMode = 0;
+        modeStartMs = millis();
+        lastClockDraw = 0;
+  #if USE_STATUS_LED
+        ledPlayMode = true;            // 灯效走“播放主题色”
+  #endif
+      }
+      updateEmoji();
+    }
+  } else {
+    // 按显示模式运行
+    switch (appControl.mode) {
+      case APP_EMOJI:                // 只播放表情包（轮播）
         switchToEmoji();
         updateEmoji();
         break;
-      }
-      if (appMode == 0) {
-        updateEmoji();
-        if (now - modeStartMs >= EMOJI_PLAY_MS) switchToClock();
-      } else {
-        if (now - modeStartMs >= CLOCK_PLAY_MS) {
+
+      case APP_CLOCK:                // 只显示时间屏幕（默认）
+        if (clockEnabled) {
+          switchToClock();
+          if (now - lastClockDraw >= 500) {
+            lastClockDraw = now;
+            clockMgr.draw();
+          }
+        } else {
+          // 无网：时间屏幕不可用，自动降级播表情包（避免白屏提示）
           switchToEmoji();
-        } else if (now - lastClockDraw >= 500) {
-          lastClockDraw = now;
-          clockMgr.draw();
+          updateEmoji();
         }
-      }
-      break;
+        break;
+
+      case APP_AUTO:
+      default:                       // 表情包 ↔ 时间屏幕 轮流
+        if (!clockEnabled) {         // 没网：一直播表情包
+          switchToEmoji();
+          updateEmoji();
+          break;
+        }
+        if (appMode == 0) {
+          updateEmoji();
+          if (now - modeStartMs >= EMOJI_PLAY_MS) switchToClock();
+        } else {
+          if (now - modeStartMs >= CLOCK_PLAY_MS) {
+            switchToEmoji();
+          } else if (now - lastClockDraw >= 500) {
+            lastClockDraw = now;
+            clockMgr.draw();
+          }
+        }
+        break;
+    }
   }
 
 #if USE_STATUS_LED

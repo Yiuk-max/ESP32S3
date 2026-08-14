@@ -5,6 +5,7 @@
 #include <QProgressBar>
 #include <QProcess>
 
+#include "LocalConfig.h"
 #include "TelemetryClient.h"
 
 class QLineEdit;
@@ -51,6 +52,7 @@ private slots:
     void onAiSaveClicked();
     void onAnimSelected(int row);
     void onRefreshAnims();
+    void onPlayAnim();
     void onUploadAnim();
     void onRenameAnim();
     void onDeleteAnim();
@@ -76,11 +78,16 @@ private:
     QString toolsDir() const;             // 构建目录下的 tools/ 路径(run.bat 所在)
     void adjustToastGeometry();
 
+    // 本地配置（config.json）：启动读取并应用到界面 / 界面变更时保存
+    void loadLocalConfig();               // 读取本地配置并应用到控件（无文件则以默认新建）
+    void saveLocalConfig();               // 把控件当前值写入本地配置
+
     static QString formatBytes(quint64 v);
     static QString formatRate(quint64 bps);
     static QString formatUptime(quint64 ms);
 
     TelemetryClient* m_client = nullptr;
+    LocalConfig::Data m_localCfg;      // 本地配置当前值（内存态）
 
     // 连接区
     QLineEdit*    m_hostEdit = nullptr;
@@ -137,6 +144,7 @@ private:
     QListWidget*  m_animList = nullptr;     // 板端动画列表
     QLabel*       m_previewLabel = nullptr; // 预览（第一帧 PNG）
     QPushButton*  m_refreshBtn = nullptr;
+    QPushButton*  m_playBtn = nullptr;      // 播放选中动画（临时播 10s 后自动切回原模式）
     QPushButton*  m_uploadBtn = nullptr;
     QPushButton*  m_renameBtn = nullptr;
     QPushButton*  m_deleteBtn = nullptr;

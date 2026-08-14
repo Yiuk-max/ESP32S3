@@ -5,10 +5,9 @@
 - **GIF 动画播放**：循环播放 SD 卡里多个 GIF（每个文件夹一个动画，连续播 N 遍后切换，无限循环）
 - **时间屏幕**：联网 NTP 校时，横屏大数字时钟（日期 + 七段数码时间）
 
-> **当前开发阶段：时间功能。**
-> `AnimationPlayer.ino` 里的 GIF 播放入口暂时注释，开机联网成功后只显示时间屏幕。
-> 想恢复表情包播放：把 `AnimationPlayer.ino` 中
-> `原 GIF 播放 + 模式轮换入口（暂时注释）` 那段注释解开即可。
+> **默认显示模式：时间屏幕。**
+> 开机联网成功后默认只显示时间屏幕（表情包轮播 / 双模式轮流需在上位机“控制”页手动切换）；
+> 未联网时时间屏幕不可用，自动降级播放表情包。
 
 ## 1. SD 卡布局
 
@@ -170,9 +169,10 @@ AnimationPlayer/
 #define NTP_SERVER2 "ntp.ntsc.ac.cn"
 #define TZ_OFFSET_SEC (8 * 3600)    // 东八区
 
-// ===== 模式轮换（GIF 恢复播放时才生效）=====
-#define EMOJI_PLAY_MS 30000         // 表情包模式时长(ms)
-#define CLOCK_PLAY_MS 10000         // 时间屏幕时长(ms)
+// ===== 模式轮换 =====
+#define EMOJI_PLAY_MS 30000         // 双模式轮流：表情包模式时长(ms)
+#define CLOCK_PLAY_MS 10000         // 双模式轮流：时间屏幕时长(ms)
+#define TEMP_EMOJI_PLAY_MS 10000    // 临时播放（AI/“播放”按钮）：表情包时长(ms)，到点自动切回原模式
 ```
 
 ## 6. 时间屏幕说明
@@ -243,9 +243,11 @@ AnimationPlayer/
   - `{"cmd":"get_ai_config"}` → 板子回 `type=ai_config`（含 enabled/vendor/base_url/model/**api_key（明文，供上位机聊天页直接调用 DeepSeek；上位机日志已打码）**/api_key_set/api_key_masked/system_prompt）
   - `{"cmd":"set_ai_config","enabled":true,"vendor":"deepseek","base_url":"https://api.deepseek.com","model":"deepseek-chat","api_key":"sk-...","system_prompt":"..."}` → 板子保存到 `/ai_config.json` 并回 `type=ack`；
     **`api_key` 字段缺失或为空 = 保留板端已有 Key**（上位机没改就不传）；`system_prompt` 可含中文/引号/换行（协议已做 JSON 转义）
-- 按名播放（Qt“AI 对话”页 function_calling 用，上位机解析 AI 的 `play_emoji` 工具调用后发来）：
+- 按名播放（AI function_calling / 上位机“表情包管理”页“播放”按钮都会发）：
   - `{"cmd":"play_anim","name":"happy"}` → 立即播放 `/gifs/happy`（找不到回 `ok:false`）；
-    成功时自动切到表情包模式并回 `type=ack`
+    **临时播放**：不改显示模式，**锁定该表情包连续循环播放** `TEMP_EMOJI_PLAY_MS`（默认 10s）
+    后自动切回原模式；播放期间再次调用 → 立即切到新表情包并重新计时
+    （不再像旧版那样永久切到表情包轮播）
 - 板子 IP：看串口日志 `[Clock] 已连接 -YIUK-, IP=192.168.137.x`（Windows 热点下板子一般是 .2）
 - 端口：`config.h` 的 `TELEMETRY_PORT`（默认 9999）
 - 版本号：`config.h` 的 `FW_VERSION`（上位机“基本状态”显示）

@@ -77,11 +77,11 @@ static const char* ledToStr(LedStyle s) {
 void settingsInit() {
   File f = SD.open(CONFIG_PATH, FILE_READ);
   if (!f) {
-    // 没有配置文件：创建一个新的，填默认参数
-    writeConfig(String("{\"mode\":\"auto\",\"led\":\"default\",\"brightness\":") +
+    // 没有配置文件：创建一个新的，填默认参数（默认显示模式=时间屏幕）
+    writeConfig(String("{\"mode\":\"clock\",\"led\":\"default\",\"brightness\":") +
                 String(LCD_BRIGHTNESS) + "}");
     Serial.println("[Settings] 未找到配置文件，已创建默认 /config.json");
-    return;   // appControl 默认值本就是 auto/default，无需再改
+    return;   // appControl 默认值本就是 clock/default，无需再改
   }
 
   String content = f.readString();
@@ -94,7 +94,7 @@ void settingsInit() {
   else if (mode == "auto")  appControl.mode = APP_AUTO;
   else {
     Serial.println("[Settings] 配置里 mode 非法，回退默认");
-    appControl.mode = APP_AUTO;
+    appControl.mode = APP_CLOCK;   // 新默认 = 时间屏幕
     settingsSave();                              // 用默认值修正文件
   }
 

@@ -127,6 +127,9 @@ MainWindow::MainWindow(QWidget* parent)
     // 控制页：状态/日志刷新频率（未连接时改也能保存，连接时生效）
     connect(m_logFreqCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, [this]() {
+                // 本地配置持久化：刷新频率一改就记住，下次启动沿用
+                m_localCfg.logFreqMs = m_logFreqCombo->currentData().toInt();
+                saveLocalConfig();
                 if (m_client->isConnected())
                     m_client->setAutoRequestInterval(m_logFreqCombo->currentData().toInt());
             });
@@ -139,6 +142,7 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_client, &TelemetryClient::fileReceived,     this, &MainWindow::onFileReceived);
     connect(m_animList, &QListWidget::currentRowChanged,  this, &MainWindow::onAnimSelected);
     connect(m_refreshBtn, &QPushButton::clicked, this, &MainWindow::onRefreshAnims);
+    connect(m_playBtn,    &QPushButton::clicked, this, &MainWindow::onPlayAnim);
     connect(m_uploadBtn,  &QPushButton::clicked, this, &MainWindow::onUploadAnim);
     connect(m_renameBtn,  &QPushButton::clicked, this, &MainWindow::onRenameAnim);
     connect(m_deleteBtn,  &QPushButton::clicked, this, &MainWindow::onDeleteAnim);
@@ -168,6 +172,9 @@ MainWindow::MainWindow(QWidget* parent)
     m_toastLay->setContentsMargins(0, 0, 0, 0);
     m_toastLay->setSpacing(8);
     m_toastLay->setAlignment(Qt::AlignTop | Qt::AlignRight);
+
+    // 本地配置：启动时读取（无文件则按默认参数新建），应用到连接框/日志刷新频率
+    loadLocalConfig();
 
     setConnState("未连接", "#888888");
     onLog(QStringLiteral("就绪：输入板子 IP 后点击“连接”（默认端口 %1）").arg(m_portSpin->value()));
@@ -289,6 +296,10 @@ void MainWindow::onConnectClicked() {
         onLog(QStringLiteral("[连接] IP 不能为空"));
         return;
     }
+    // 记住最近一次使用的连接参数，下次启动自动带上
+    m_localCfg.host = host;
+    m_localCfg.port = m_portSpin->value();
+    saveLocalConfig();
     m_client->connectToHost(host, static_cast<quint16>(m_portSpin->value()));
 }
 
@@ -308,6 +319,7 @@ void MainWindow::onClientConnected() {
 
     // 表情包管理页：启用按钮并拉取动画列表
     m_refreshBtn->setEnabled(true);
+    m_playBtn->setEnabled(true);
     m_uploadBtn->setEnabled(true);
     m_renameBtn->setEnabled(true);
     m_deleteBtn->setEnabled(true);
@@ -338,6 +350,7 @@ void MainWindow::onClientDisconnected() {
 
     // 表情包管理页恢复默认
     m_refreshBtn->setEnabled(false);
+    m_playBtn->setEnabled(false);
     m_uploadBtn->setEnabled(false);
     m_renameBtn->setEnabled(false);
     m_deleteBtn->setEnabled(false);
@@ -425,10 +438,13 @@ void MainWindow::onStatusReceived(const StatusData& s) {
     // 存储
     if (s.sdReady && s.sdTotal > 0) {
         m_sdStateLabel->setText("SD 已就绪");
-        const int pct = static_cast<int>(s.sdUsed * 100 / s.sdTotal);
+        // FAT 下板端 SD.usedBytes() 可能不准（曾见返回 0/异常值）：0 或超总容量按“未用”处理，
+        // 与板端时钟屏同一兜底逻辑，避免百分比异常
+        const quint64 sdUsed = (s.sdUsed > 0 && s.sdUsed < s.sdTotal) ? s.sdUsed : 0;
+        const int pct = static_cast<int>(sdUsed * 100 / s.sdTotal);
         m_sdBar->setValue(pct);
         m_sdLabel->setText(QStringLiteral("已用 %1 / %2  (%3%)")
-                               .arg(formatBytes(s.sdUsed))
+                               .arg(formatBytes(sdUsed))
                                .arg(formatBytes(s.sdTotal))
                                .arg(pct));
     } else {
@@ -523,6 +539,38 @@ void MainWindow::onCommandAcked(const QString& cmd, bool ok) {
 void MainWindow::onLog(const QString& line) {
     m_log->appendPlainText(QStringLiteral("[%1] %2")
                                .arg(QDateTime::currentDateTime().toString("HH:mm:ss"), line));
+}
+
+// ---------------------------------------------------------------
+// 本地配置（config.json）：启动读取并应用 / 界面变更时保存
+// ---------------------------------------------------------------
+void MainWindow::loadLocalConfig() {
+    m_localCfg = LocalConfig::load();
+
+    m_hostEdit->setText(m_localCfg.host);
+    m_portSpin->setValue(m_localCfg.port);
+
+    // 日志刷新频率：按配置值选中对应下拉项（找不到则保持默认项）
+    const int idx = m_logFreqCombo->findData(m_localCfg.logFreqMs);
+    if (idx >= 0) m_logFreqCombo->setCurrentIndex(idx);
+
+    onLog(QStringLiteral("已加载本地配置：%1:%2，日志刷新 %3 ms")
+              .arg(m_localCfg.host)
+              .arg(m_localCfg.port)
+              .arg(m_localCfg.logFreqMs));
+
+    // 启动后成功读到上次配置 → 直接用上次的 IP/端口尝试连接一次
+    // （首次启动/文件损坏回退默认值时 loaded=false，不自动连）
+    if (m_localCfg.loaded) {
+        onLog(QStringLiteral("[连接] 检测到上次配置，自动连接 %1:%2 ...")
+                  .arg(m_localCfg.host).arg(m_localCfg.port));
+        m_client->connectToHost(m_localCfg.host, static_cast<quint16>(m_localCfg.port));
+    }
+}
+
+void MainWindow::saveLocalConfig() {
+    if (LocalConfig::save(m_localCfg))
+        onLog(QStringLiteral("[配置] 已保存到 %1").arg(LocalConfig::filePath()));
 }
 
 // ---------------------------------------------------------------

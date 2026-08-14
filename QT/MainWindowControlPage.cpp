@@ -40,9 +40,9 @@ QWidget* MainWindow::buildControlPage() {
     QGroupBox* modeBox = new QGroupBox("显示模式", page);
     QVBoxLayout* modeLay = new QVBoxLayout(modeBox);
     m_modeAuto  = new QRadioButton("双模式轮流（表情包 ↔ 时间屏幕）", modeBox);
-    m_modeEmoji = new QRadioButton("表情包播放", modeBox);
+    m_modeEmoji = new QRadioButton("表情包轮播", modeBox);
     m_modeClock = new QRadioButton("时间屏幕", modeBox);
-    m_modeAuto->setChecked(true);
+    m_modeClock->setChecked(true);   // 默认时间屏幕（与固件默认一致）
     m_modeGroup = new QButtonGroup(page);
     m_modeGroup->addButton(m_modeAuto,  0);
     m_modeGroup->addButton(m_modeEmoji, 1);

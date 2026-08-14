@@ -338,12 +338,14 @@ uint8_t ClockManager::_cpuLoadPct() {
 
 // 组装负载文本：CPU%（1 秒窗口的真实值）、可用 RAM（16K 粒度，稳定）、SD 剩余空间、累计网络流量。
 // 各指标文本变化不频繁，整行只在文本变化时重绘（不闪屏）。
-// 字节数压成紧凑单位：→"xxxK" / "x.xM" / "x.xG"（各指标共用，过大不会撑宽一行）
+// 字节数压成紧凑单位：→"xxxK" / "x.xM" / "x.xG"（各指标共用，过大不会撑宽一行）。
+// 统一用 1024 进制（与上位机 formatBytes、Windows 文件管理器一致）：
+// 之前用十进制(÷1e9)导致同一张卡板端显示 15.6G、上位机显示 14.55 GB，数值对不上。
 static void compactBytes(char* out, size_t n, uint64_t bytes) {
-  if (bytes >= 1000000000ULL)      snprintf(out, n, "%.1fG", (float)bytes / 1000000000.0f);
-  else if (bytes >= 1000000ULL)    snprintf(out, n, "%.1fM", (float)bytes / 1000000.0f);
-  else if (bytes >= 1000ULL)       snprintf(out, n, "%.0fK", (float)bytes / 1000.0f);
-  else                             snprintf(out, n, "%lluB", (unsigned long long)bytes);
+  if (bytes >= (1024ULL * 1024 * 1024)) snprintf(out, n, "%.1fG", (float)bytes / 1073741824.0f);
+  else if (bytes >= (1024ULL * 1024))   snprintf(out, n, "%.1fM", (float)bytes / 1048576.0f);
+  else if (bytes >= 1024ULL)            snprintf(out, n, "%.0fK", (float)bytes / 1024.0f);
+  else                                  snprintf(out, n, "%lluB", (unsigned long long)bytes);
 }
 
 void ClockManager::_formatStatus(char* buf, size_t n) {

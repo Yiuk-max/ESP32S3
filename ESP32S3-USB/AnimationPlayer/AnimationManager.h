@@ -42,6 +42,11 @@ public:
   // 最近一次 update() 是否画了新帧（主循环据此把底部 IP 叠回动画上）
   bool frameDrawn = false;
 
+  // 锁定播放（临时播放用）：为 true 时 update() 播满 PLAYS_PER_GIF 遍后
+  // 不切下一个，而是继续循环播放同一个动画；
+  // 由 play_anim 置位、主循环临时播放结束/手动切模式时复位、begin() 兜底复位。
+  bool lockPlayback = false;
+
   // PNG 解码回调（静态，供 PNGdec 逐行调用；
   // PNGdec 1.1.x 要求返回 int，返回非 0 表示继续解码）
   static int pngDrawCallback(PNGDRAW* pDraw);

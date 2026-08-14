@@ -147,6 +147,7 @@ void AnimationManager::begin() {
     curFrame = 0;
     loopCount = 0;
     lastFrameTime = 0;      // 0 = 还没显示过第一帧（首次 update() 才画）
+    lockPlayback = false;   // 重扫后恢复普通轮播（临时播放中重扫的兜底）
     Serial.printf("[Anim] 找到 %d 个动画\n", animCount);
   } else {
     playing = false;
@@ -354,7 +355,7 @@ void AnimationManager::update() {
     if (curFrame >= anim.frameCount) {
       curFrame = 0;                 // 本遍播完，开始下一遍
       loopCount++;
-      if (loopCount >= PLAYS_PER_GIF) {
+      if (loopCount >= PLAYS_PER_GIF && !lockPlayback) {
         loopCount = 0;
         switchTo((curAnimIdx + 1) % animCount);  // 切到下一个 GIF
         return;

@@ -59,7 +59,7 @@ private:
   uint32_t _recvRemaining = 0;
   uint32_t _recvDeadline = 0;   // 接收无数据超时点（30s 自动放弃，防卡死）
 
-  uint32_t _lastRateAt = 0;   // 速率统计窗口起点
+  uint32_t _lastRateAt = 0;   // 上次速率统计时刻（每次 get_status 时折算并重置）
   uint32_t _windowTx = 0;     // 本窗口发送字节数（板→上位机）
   uint32_t _windowRx = 0;     // 本窗口接收字节数（上位机→板）
   uint32_t _uploadBps = 0;    // 上行速率（板→上位机）

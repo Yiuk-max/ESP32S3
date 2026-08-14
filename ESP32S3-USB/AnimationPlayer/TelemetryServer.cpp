@@ -145,17 +145,6 @@ void TelemetryServer::handle() {
       _rxBuf += c;                     // 防止异常大包（AI 配置含人格提示词，给到 1KB）
     }
   }
-
-  // 每秒统计一次上/下行速率（基于遥测连接自身流量）
-  uint32_t now = millis();
-  if (now - _lastRateAt >= 1000) {
-    uint32_t dt = now - _lastRateAt;
-    if (dt == 0) dt = 1;
-    _uploadBps   = (uint32_t)((uint64_t)_windowTx * 1000u / dt);
-    _downloadBps = (uint32_t)((uint64_t)_windowRx * 1000u / dt);
-    _windowTx = _windowRx = 0;
-    _lastRateAt = now;
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -239,11 +228,14 @@ void TelemetryServer::_handleCommand(const String& line) {
     _ack("set_brightness", true);
   } else if (cmd == "get_anim_list") {   // 列出板端动画（/gifs 下含 manifest.txt 的目录）
     _listAnims();
-  } else if (cmd == "play_anim") {      // 立即播放指定动画（AI function_calling 用）
+  } else if (cmd == "play_anim") {      // 立即播放指定动画（AI function_calling / 上位机“播放”按钮）
     String name = _extractParam(line, "name");
     if (name.length() > 0 && animMgr.playByName(name)) {
-      appControl.mode = APP_EMOJI;        // 切到表情包模式，保证播放持续显示
-      appControl.modeChanged = true;
+      // 临时播放：不改 appControl.mode（保持“原模式”），播满 TEMP_EMOJI_PLAY_MS 后
+      // 由主循环自动切回原模式；播放期间再次触发 → playByName 切新动画 + 重新计时
+      animMgr.lockPlayback = true;      // 锁住当前动画：10s 内播完不轮换到下一个
+      appControl.tempEmojiActive = true;
+      appControl.tempEmojiEndMs  = millis() + TEMP_EMOJI_PLAY_MS;
       _ack("play_anim", true);
     } else {
       _ack("play_anim", false);
@@ -499,6 +491,19 @@ void TelemetryServer::_renameAnim(const String& oldName, const String& newName) 
 // ---------------------------------------------------------------------------
 void TelemetryServer::_sendStatus() {
   if (!_client || !_client.connected()) return;
+
+  // 网络速率：按“距上次统计的时长”实时折算（自适应用户设置的刷新频率）。
+  // 之前用固定 1s 内部 tick：刷新间隔 >1s 时，get_status 响应里带的永远是
+  // “上一个空窗口”的速率 → 上位机面板上下行恒显示 0。
+  // 改为收到 get_status 时按实际间隔算平均（窗口含上次响应以来的全部流量），
+  // 任何刷新频率下都能反映最近一轮遥测连接的真实负载。
+  uint32_t now = millis();
+  uint32_t dt = now - _lastRateAt;
+  if (dt == 0) dt = 1;
+  _uploadBps   = (uint32_t)((uint64_t)_windowTx * 1000u / dt);
+  _downloadBps = (uint32_t)((uint64_t)_windowRx * 1000u / dt);
+  _windowTx = _windowRx = 0;
+  _lastRateAt = now;
 
   String j;
   j.reserve(512);
