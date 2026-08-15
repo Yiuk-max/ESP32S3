@@ -68,6 +68,7 @@ private slots:
     void onRemoveWifiClicked(const QString& ssid);   // 删除单个网络配置（设置页·配网子页每行“删除”按钮）
     void onAutostartToggled(bool checked);          // 开机自启动开关（创建/删除启动文件夹快捷方式）
     void onProvProbeTimeout();       // 配网自动探测定时器（未连接且处于设备热点网段时）
+    void onReconnectTick();          // 断线自动重连定时器（10s 一次，最多 10 次）
     void onAnimSelected(int row);
     void onRefreshAnims();
     void onPlayAnim();
@@ -100,6 +101,8 @@ private:
     QString toolsDir() const;             // 构建目录下的 tools/ 路径(run.bat 所在)
     void adjustToastGeometry();
     bool onProvisioningNetwork() const;   // 本机是否已连上设备热点网段(192.168.4.x)
+    void startAutoReconnect();      // 断线后启动自动重连（10s 一次，最多 10 次）
+    void stopAutoReconnect();       // 停止自动重连（连接成功/手动接管时）
     void initTray();          // 初始化系统托盘（最小化/关闭时收进去）
     void hideToTray();        // 隐藏到托盘（首次隐藏弹提示）
     void showMainWindow();    // 从托盘恢复主窗口
@@ -218,6 +221,12 @@ private:
     bool        m_boardApMode = false;       // 板端上次已知 AP 模式（上升沿自动切页）
     qint64      m_lastProvProbeAt = 0;       // 上次探测时刻（节流 10s）
     qint64      m_lastAutoProvErrLog = 0;    // 上次探测失败日志时刻（节流 60s）
+
+    // 断线自动重连（监控模式）：断开后每 10s 重连一次，最多 10 次
+    QTimer* m_reconnectTimer = nullptr;
+    int     m_reconnectAttempts = 0;   // 已尝试重连次数
+    bool    m_manualDisconnect = false; // 用户手动断开（不自动重连）
+    static constexpr int kMaxReconnectAttempts = 10;
 
     // 全局右上角 toast 弹窗（挂在主窗口上，可覆盖 tab 栏区域）
     QWidget*     m_toastHost = nullptr;

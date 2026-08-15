@@ -192,6 +192,12 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_provProbeTimer, &QTimer::timeout, this, &MainWindow::onProvProbeTimeout);
     m_provProbeTimer->start();
 
+    // 断线自动重连（监控模式）：连接断开/失败后每 10s 尝试一次，最多 10 次
+    // （电脑睡眠、热点切换、板子重启等造成的掉线，醒来/恢复后自动回连）
+    m_reconnectTimer = new QTimer(this);
+    m_reconnectTimer->setInterval(10000);
+    connect(m_reconnectTimer, &QTimer::timeout, this, &MainWindow::onReconnectTick);
+
     // ---- 全局右上角 toast 弹窗（挂在主窗口上，可覆盖 tab 栏区域） ----
     m_toastHost = new QWidget(this);
     m_toastHost->setObjectName("toastHost");
@@ -333,9 +339,13 @@ QWidget* MainWindow::buildNetworkBox() {
 // ---------------------------------------------------------------
 void MainWindow::onConnectClicked() {
     if (m_client->isConnected()) {
+        m_manualDisconnect = true;          // 手动断开：不自动重连
         m_client->disconnectFromHost();
+        stopAutoReconnect();
         return;
     }
+    stopAutoReconnect();                    // 手动接管连接：取消挂起的自动重连
+    m_manualDisconnect = false;
     const QString host = m_hostEdit->text().trimmed();
     if (host.isEmpty()) {
         onLog(QStringLiteral("[连接] IP 不能为空"));
@@ -350,6 +360,8 @@ void MainWindow::onConnectClicked() {
 }
 
 void MainWindow::onClientConnected() {
+    stopAutoReconnect();                    // 连接成功：取消自动重连计划
+    m_manualDisconnect = false;
     m_autoProvProbe = false;    // 连接成功（无论手动/自动探测）
     m_boardApMode = false;      // 待 status/wifi_config 回报最新 AP 状态
     setConnState("已连接", "#2ecc71");
@@ -396,6 +408,8 @@ void MainWindow::onClientConnected() {
 }
 
 void MainWindow::onClientDisconnected() {
+    const bool manual = m_manualDisconnect;   // 手动断开本次不自动重连
+    m_manualDisconnect = false;
     setConnState("未连接", "#888888");
     m_connectBtn->setText("连接");
     m_hostEdit->setEnabled(true);
@@ -463,6 +477,9 @@ void MainWindow::onClientDisconnected() {
     m_brightnessLabel->setText(QStringLiteral("亮度: %1 (%2%)")
                                    .arg(120).arg((120 * 100 + 127) / 255));
     m_uptimeMs = -1;
+
+    // 非手动断开 → 启动自动重连（10s 一次，最多 10 次）；睡眠/断网恢复后自动回连
+    if (!manual) startAutoReconnect();
 }
 
 void MainWindow::onClientError(const QString& message) {
@@ -478,6 +495,47 @@ void MainWindow::onClientError(const QString& message) {
     }
     setConnState("连接失败", "#e74c3c");
     onLog(QStringLiteral("[连接] 错误: %1").arg(message));
+    startAutoReconnect();   // 连接失败（板子/网络不可达）也进入自动重连
+}
+
+// ---------------------------------------------------------------
+// 断线自动重连（监控模式）：断开后每 10s 尝试一次，最多 10 次。
+// 启动条件：非手动断开、不在配网热点网段（配网交给 onProvProbeTimeout）、已有连接参数。
+// 重连成功由 onClientConnected 停止；手动连接/断开也会停止。
+// ---------------------------------------------------------------
+void MainWindow::startAutoReconnect() {
+    if (m_manualDisconnect) return;                 // 用户手动断开：不自动重连
+    if (m_client->isConnected() || m_client->isConnecting()) return;
+    if (onProvisioningNetwork()) return;            // 板子配网热点网段：交给配网自动探测
+    if (m_localCfg.host.isEmpty()) return;          // 无连接参数
+    if (m_reconnectTimer->isActive()) return;       // 已在重连计划中（不重置次数）
+    m_reconnectAttempts = 0;
+    m_reconnectTimer->start();
+    onLog(QStringLiteral("[重连] 连接断开，10 秒后自动重连（最多 %1 次）")
+              .arg(kMaxReconnectAttempts));
+}
+
+void MainWindow::stopAutoReconnect() {
+    if (m_reconnectTimer) m_reconnectTimer->stop();
+    m_reconnectAttempts = 0;
+}
+
+void MainWindow::onReconnectTick() {
+    if (m_client->isConnected()) { stopAutoReconnect(); return; }
+    if (m_manualDisconnect)      { stopAutoReconnect(); return; }
+    if (++m_reconnectAttempts > kMaxReconnectAttempts) {
+        m_reconnectTimer->stop();
+        m_reconnectAttempts = 0;
+        onLog(QStringLiteral("[重连] 已尝试 %1 次均失败，停止自动重连（请检查板子/网络后手动连接）")
+                  .arg(kMaxReconnectAttempts));
+        return;
+    }
+    onLog(QStringLiteral("[重连] 第 %1/%2 次尝试连接 %3:%4 ...")
+              .arg(m_reconnectAttempts)
+              .arg(kMaxReconnectAttempts)
+              .arg(m_localCfg.host)
+              .arg(m_localCfg.port));
+    m_client->connectToHost(m_localCfg.host, static_cast<quint16>(m_localCfg.port));
 }
 
 // 配网自动探测：本机已连上设备热点网段(192.168.4.x) 且未连接时，

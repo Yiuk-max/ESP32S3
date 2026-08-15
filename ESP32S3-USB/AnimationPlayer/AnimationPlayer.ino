@@ -374,7 +374,17 @@ void loop() {
 
       case APP_SENSOR:               // 只显示传感器面板（单独模式，需上位机手动切换）
         switchToSensor();
-        if (now - lastSensorDraw >= SENSOR_UPDATE_MS) {
+        // 超过 SENSOR_NO_DATA_TIMEOUT_MS 没收到上位机 sensor_batch → 数据源断开
+        // （LHM 未运行/电脑休眠/上位机关闭），自动切回时间屏幕并持久化，避免长时间停在空面板。
+        // 收到新数据或上位机重新 set_mode sensor 后恢复正常监控。
+        // 注意：必须用 millis() 实时取值而非本轮 loop 开头的 now——set_mode sensor 刚在
+        // telemetry.handle() 里刷新过 _lastSensorBatchMs（比 now 略晚），用旧 now 相减会
+        // 无符号下溢成 ~0xFFFFFFFF 而误判超时，导致“切到传感器面板瞬间秒切回时钟”。
+        if (millis() - telemetry.lastSensorDataMs() > SENSOR_NO_DATA_TIMEOUT_MS) {
+          appControl.mode = APP_CLOCK;   // 改模式即可，下一轮 loop 按 APP_CLOCK 分支切屏
+          settingsSave();                // 持久化：下次开机“上一次”即为时钟，不再空等推流
+          Serial.println("[Main] 传感器面板超时无数据，自动切回时间屏幕");
+        } else if (now - lastSensorDraw >= SENSOR_UPDATE_MS) {
           lastSensorDraw = now;
           sensorPanel.draw();
         }

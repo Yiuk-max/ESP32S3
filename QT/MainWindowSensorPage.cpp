@@ -16,6 +16,7 @@
 #include <QPixmap>
 #include <QPainter>
 #include <QSignalBlocker>
+#include <QShowEvent>
 #include <QTimer>
 
 // 文件内小工具 ---------------------------------------------------------------
@@ -179,6 +180,8 @@ void MainWindowSensorPage::onClientConnected() {
     m_clearPanelBtn->setEnabled(true);
     updateBottomBar();
     updateStatus(QStringLiteral("板子已连接：可“应用并开始推送”；先点预览位置再点列表指派"));
+    // 需求1：本次连接标记为“等待自动推流”——若板端是传感器模式且 LHM 数据就绪则自动开始监控
+    m_autoPushPending = true;
     if (m_allSensors.isEmpty() && !m_refreshingList)
         onRefreshList();   // 顺带拉一次 LHM，方便上手
 }
@@ -190,6 +193,8 @@ void MainWindowSensorPage::onClientDisconnected() {
         m_awaitingModeAck = false;
         m_stopBtn->setEnabled(false);
     }
+    m_autoPushPending = false;   // 断开：取消待自动推流
+    m_autoPushOnPageShow = false; // 断开：取消切页自动推流
     updatePushEnabled();
     m_clearPanelBtn->setEnabled(false);
     updateBottomBar();
@@ -199,6 +204,18 @@ void MainWindowSensorPage::onClientDisconnected() {
 void MainWindowSensorPage::onStatusData(const StatusData& s) {
     m_lastStatus = s;
     updateBottomBar();
+
+    // 需求2联动：本上位机在推流，但板端已不在传感器模式（数据源断开 → 板子 5s 超时自动回时钟，
+    // 或用户手动切到其它模式）→ 自动停止推送，避免“上位机还在推、板子显示时钟”的脱节状态。
+    if (m_pushing && !m_awaitingModeAck && s.mode != QStringLiteral("sensor")) {
+        m_fetcher.stop();
+        m_pushing = false;
+        setPushing(false);
+        updateStatus(QStringLiteral("板端已退出传感器模式，已停止推送"), QStringLiteral("#e67e22"));
+    }
+
+    // 需求1：本次连接后板端为传感器模式 → 尝试自动开始推流（数据未就绪则等 LHM 拉取完成）
+    tryAutoPush();
 }
 
 void MainWindowSensorPage::onCommandAcked(const QString& cmd, bool ok) {
@@ -267,6 +284,8 @@ void MainWindowSensorPage::onFetchReady(const QList<SensorInfo>& list) {
     }
     if (m_pushing)
         m_client->sendSensorBatch(currentRows());
+    tryAutoPush();   // 需求1：等 LHM 数据就绪后，若板端是传感器模式则自动开始推流
+    maybeAutoPushOnPageShow();   // 切页自动推：等 LHM 数据就绪后再补触发一次
 }
 
 void MainWindowSensorPage::onFetchError(const QString& message) {
@@ -345,6 +364,8 @@ void MainWindowSensorPage::onClearSlot() {
 // 推送控制
 // ---------------------------------------------------------------
 void MainWindowSensorPage::onApplyPush() {
+    m_autoPushPending = false;   // 手动接管推送：取消待自动推流
+    m_autoPushOnPageShow = false; // 手动接管：取消切页自动推流
     if (!m_client->isConnected()) {
         updateStatus(QStringLiteral("未连接板子：连接后才能推送"), QStringLiteral("#e74c3c"));
         return;
@@ -364,6 +385,8 @@ void MainWindowSensorPage::onApplyPush() {
 void MainWindowSensorPage::onStopPush() {
     m_fetcher.stop();
     m_awaitingModeAck = false;
+    m_autoPushPending = false;   // 用户手动停止：不再自动恢复推流
+    m_autoPushOnPageShow = false; // 用户手动停止：本次切页不再自动推
     setPushing(false);
     updateStatus(QStringLiteral("已停止推送（板子保留上次显示）"));
 }
@@ -731,6 +754,39 @@ void MainWindowSensorPage::setPushing(bool pushing) {
     m_pushing = pushing;
     m_applyBtn->setEnabled(!pushing && m_client->isConnected());
     m_stopBtn->setEnabled(pushing);
+}
+
+// 需求1：板端处于传感器模式且 LHM 数据就绪 → 自动开始推流（本次连接后触发一次）。
+// 数据未就绪（LHM 还没拉到/还没指派）则保持待推，onFetchReady 拉完数据后重试。
+void MainWindowSensorPage::tryAutoPush() {
+    if (!m_autoPushPending) return;                       // 非本次连接的自动推流场景
+    if (m_pushing || m_awaitingModeAck) return;           // 已在推送 / 等待板子 ack
+    if (!m_client->isConnected()) return;
+    if (m_lastStatus.mode != QStringLiteral("sensor")) return;  // 板端当前不是传感器模式
+    if (currentRows().isEmpty()) return;                  // 还没指派任何传感器（等 LHM 数据）
+    m_autoPushPending = false;                            // 条件齐备：触发一次自动推流
+    onApplyPush();
+}
+
+// 切到本页自动推流：QTabWidget 换页到本页时触发（用户切到“传感器面板”页）。
+// 已连接板子且有指派数据 → 直接自动开始推送（onApplyPush 内部会发 set_mode sensor 切换并周期推送）。
+// 数据未就绪（LHM 还没拉到/还没指派）则保持待推，onFetchReady 拉完数据后自动补触发。
+void MainWindowSensorPage::showEvent(QShowEvent* e) {
+    QWidget::showEvent(e);
+    m_autoPushOnPageShow = true;
+    maybeAutoPushOnPageShow();
+}
+
+void MainWindowSensorPage::maybeAutoPushOnPageShow() {
+    if (!m_autoPushOnPageShow) return;                    // 非切页自动推流场景
+    if (m_pushing || m_awaitingModeAck) return;           // 已在推送 / 等待板子 ack
+    if (!m_client->isConnected()) {                       // 未连接板子：放弃本次自动推（连接后走 onClientConnected 逻辑）
+        m_autoPushOnPageShow = false;
+        return;
+    }
+    if (currentRows().isEmpty()) return;                  // 还没指派任何传感器（等 LHM 数据）
+    m_autoPushOnPageShow = false;                         // 条件齐备：自动开始推流一次
+    onApplyPush();
 }
 
 void MainWindowSensorPage::setLhmState(bool ok) {

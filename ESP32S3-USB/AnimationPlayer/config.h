@@ -135,6 +135,7 @@
 // 数据由上位机周期推送 sensor_batch（4 槽按 k 键 cpu/gpu/ram/disk 更新）。
 #define SENSOR_UPDATE_MS   500        // 面板重绘节流(ms)
 #define SENSOR_HISTORY     120        // 每槽折线历史点数上限（CPU 94px 折线取最近 ~94 点）
+#define SENSOR_NO_DATA_TIMEOUT_MS 5000  // 传感器面板超过该时长未收到上位机数据 → 自动切回时间屏幕
 
 // 配色（RGB565，与上位机预览的 RGB 色一一对应）
 #define SENSOR_BG_RGB565       0x0000   // 屏幕底色

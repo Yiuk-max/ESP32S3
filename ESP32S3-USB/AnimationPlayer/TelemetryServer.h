@@ -20,6 +20,8 @@ public:
   bool isBusy() const { return _busy; }
   // 开机至今累计网络流量（字节，收发合计）——时钟屏“网络”负载显示用
   uint64_t trafficBytes() const { return _totalTx + _totalRx; }
+  // 最近一次收到上位机 sensor_batch 的时刻(ms)：传感器面板 5s 无数据自动回时间屏幕用
+  uint32_t lastSensorDataMs() const { return _lastSensorBatchMs; }
 
   // 全屏文字提示：文件操作开始/结束时调用。
   // 注意：删除/重命名/刷新是同步操作（单次 handle() 里完成，期间 loop 无法运行），
@@ -60,6 +62,7 @@ private:
   uint32_t _recvRemaining = 0;
   uint32_t _recvDeadline = 0;   // 接收无数据超时点（30s 自动放弃，防卡死）
 
+  uint32_t _lastSensorBatchMs = 0;  // 最近一次收到 sensor_batch 的时刻(ms)
   uint32_t _lastRateAt = 0;   // 上次速率统计时刻（每次 get_status 时折算并重置）
   uint32_t _windowTx = 0;     // 本窗口发送字节数（板→上位机）
   uint32_t _windowRx = 0;     // 本窗口接收字节数（上位机→板）

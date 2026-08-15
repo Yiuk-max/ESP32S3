@@ -21,6 +21,7 @@ class QLabel;
 class QListWidget;
 class QListWidgetItem;
 class QComboBox;
+class QShowEvent;
 class SensorPanelPreview;
 
 class MainWindowSensorPage : public QWidget {
@@ -37,6 +38,10 @@ public:
 signals:
     void toastRequested(const QString& text, bool error);
     void logRequested(const QString& line);
+
+protected:
+    // 切到本页（QTabWidget 换页）时触发：已连接板子则自动开始推送
+    void showEvent(QShowEvent* event) override;
 
 private slots:
     void onRefreshList();
@@ -83,6 +88,8 @@ private:
     void updateStatus(const QString& text, const QString& color = QString());
     void setPushing(bool pushing);
     void updatePushEnabled();
+    void tryAutoPush();                  // 板端为传感器模式且数据就绪时自动开始推流（本次连接后一次）
+    void maybeAutoPushOnPageShow();      // 切到本页自动推流：已连接且数据就绪则直接开始推送
 
     TelemetryClient* m_client = nullptr;
     SensorFetcher    m_fetcher;
@@ -113,4 +120,6 @@ private:
     StatusData m_lastStatus;                     // 最新板端状态（底部栏）
     bool m_pushing = false;
     bool m_awaitingModeAck = false;
+    bool m_autoPushPending = false;      // 本次连接后待自动推流（板端 sensor 模式 + 数据就绪时触发一次）
+    bool m_autoPushOnPageShow = false;   // 切到本页后待自动推流（已连接 + 数据就绪时触发一次）
 };

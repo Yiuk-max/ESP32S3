@@ -256,10 +256,12 @@ void TelemetryServer::_handleCommand(const String& line) {
     if (mode == "auto")  { appControl.mode = APP_AUTO;  appControl.modeChanged = true; settingsSave(); _ack("set_mode", true); }
     else if (mode == "emoji") { appControl.mode = APP_EMOJI; appControl.modeChanged = true; settingsSave(); _ack("set_mode", true); }
     else if (mode == "clock") { appControl.mode = APP_CLOCK; appControl.modeChanged = true; settingsSave(); _ack("set_mode", true); }
-    else if (mode == "sensor") { appControl.mode = APP_SENSOR; appControl.modeChanged = true; settingsSave(); _ack("set_mode", true); }
+    else if (mode == "sensor") { appControl.mode = APP_SENSOR; appControl.modeChanged = true; settingsSave(); _lastSensorBatchMs = millis();  // 切到传感器面板瞬间开始计时（上位机先 set_mode 再推数据，留 5s 宽限期）
+                                 _ack("set_mode", true); }
     else _ack("set_mode", false);
   } else if (cmd == "sensor_batch") {     // 传感器面板数据（上位机周期推送，4 槽按 k 键更新）
     sensorPanel.applyBatch(line);
+    _lastSensorBatchMs = millis();        // 记录最近一次收到电脑数据（5s 无数据自动回时钟用）
     _ack("sensor_batch", true);
   } else if (cmd == "sensor_clear") {     // 清空板端传感器面板（恢复默认显示模式由上位机另发 set_mode）
     sensorPanel.clear();

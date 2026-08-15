@@ -1,3 +1,4 @@
+记得去读AGENT.md
 # gif_prepare.py — ESP32-S3-LCD-1.47 动画资源处理工具
 
 把「透明背景 GIF」预处理成适合 **Waveshare ESP32-S3-LCD-1.47** 播放的
