@@ -259,6 +259,10 @@ void ClockManager::requestEnterProvisioning() {
   _enterProvAt = millis() + 300;
 }
 
+void ClockManager::requestReconnect() {
+  _reconnectAt = millis() + 300;   // 稍等让 ack 发出后再切换网络
+}
+
 // 画配网信息屏（幂等：已画过则跳过；整屏被清后由主循环重新调用补画）
 void ClockManager::drawProvisioningScreen() {
   if (_apScreenDrawn) return;
@@ -301,6 +305,29 @@ void ClockManager::_enterProvisioning() {
   startSoftAP();
 }
 
+// 上位机删除当前连接的网络后：断开并以剩余配置重新连接；
+// 剩余网络也连不上 → 直接进配网模式（防止设备失联）
+void ClockManager::_reconnectAfterDelete() {
+  Serial.println("[Clock] 已删除当前连接的网络，正在重连剩余网络...");
+  if (WiFi.status() == WL_CONNECTED) {
+    WiFi.disconnect();
+    WiFi.mode(WIFI_OFF);
+    delay(120);
+    WiFi.mode(WIFI_STA);
+    WiFi.setSleep(false);
+    delay(120);
+  }
+  _scanNetworks();
+  if (_connectWifi(true)) {
+    _linkLost = false;
+    _reconnectCount = 0;
+    if (_syncTime()) _nextSyncAt = millis() + NTP_RESYNC_MS;
+  } else {
+    Serial.println("[Clock] 剩余网络连不上，进入配网模式");
+    startSoftAP();
+  }
+}
+
 // ---------------------------------------------------------------------------
 // 周期保活：每 WIFI_POLL_MS 检查一次网络
 //   · 掉线 → 屏幕右上角亮红点，并每隔几秒尝试重连（重连成功后自动重新校时）
@@ -313,6 +340,7 @@ void ClockManager::poll() {
   // ---- 配网流程：上位机触发/超时的延迟动作（等 ack 发出后再切换网络）----
   if (_applyProvAt && now >= _applyProvAt) { _applyProvAt = 0; _applyProvisioning(); }
   if (_enterProvAt && now >= _enterProvAt) { _enterProvAt = 0; _enterProvisioning(); }
+  if (_reconnectAt && now >= _reconnectAt) { _reconnectAt = 0; _reconnectAfterDelete(); }
 
   // ---- 配网(AP)模式：无人连接超时 → 深睡关机（节能，定时唤醒再试）----
   if (_apMode) {

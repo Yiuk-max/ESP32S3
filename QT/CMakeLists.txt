@@ -17,6 +17,8 @@ find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets Network)
 
 add_executable(Esp32TelemetryPanel
     main.cpp
+    Autostart.h
+    Autostart.cpp
     LocalConfig.h
     LocalConfig.cpp
     MainWindow.h
@@ -42,6 +44,12 @@ target_link_libraries(Esp32TelemetryPanel PRIVATE
     Qt${QT_VERSION_MAJOR}::Widgets
     Qt${QT_VERSION_MAJOR}::Network
 )
+
+# Windows：开机自启动用 COM(IShellLink) + SHGetKnownFolderPath 创建“启动”文件夹快捷方式
+# （不修改注册表），需要 shell32 / ole32 / uuid
+if(WIN32)
+    target_link_libraries(Esp32TelemetryPanel PRIVATE shell32 ole32 uuid)
+endif()
 
 # 把 tools/（gif_prepare.py + run.bat）复制到构建目录，运行时按可执行文件所在目录查找
 add_custom_command(TARGET Esp32TelemetryPanel POST_BUILD

@@ -176,7 +176,7 @@ bool aiConfigApplyFromJson(const String& line) {
 
 // ---------------------------------------------------------------------------
 // get_ai_config 的 config 段（回传明文 api_key：Key 存板子，上位机聊天页直接使用；
-// 同时保留 api_key_set/api_key_masked 供“AI 设置”页显示掩码状态）
+// 同时保留 api_key_set/api_key_masked 供“设置 → AI 设置”页显示掩码状态）
 // ---------------------------------------------------------------------------
 String aiConfigToJson() {
   String j = "{\"enabled\":";

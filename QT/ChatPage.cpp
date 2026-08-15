@@ -321,7 +321,7 @@ void ChatPage::onSendClicked() {
         return;
     }
     if (m_model.isEmpty()) {
-        appendMessage("提示", "模型未配置，可在“AI 设置”页填写模型后重新连接板子");
+        appendMessage("提示", "模型未配置，可在“设置 → AI 设置”页填写模型后重新连接板子");
         return;
     }
 

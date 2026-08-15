@@ -19,6 +19,7 @@ public:
   void stopSoftAP();             // 关闭配网热点
   void requestApplyProvisioning();   // 上位机新增网络后调用：稍后尝试连接新网络
   void requestEnterProvisioning();   // 上位机清空网络后调用：稍后进入配网模式
+  void requestReconnect();           // 上位机删除当前连接的网络后调用：以剩余配置重新连接
   void drawProvisioningScreen();     // 画配网信息屏（幂等：已画过则跳过）
   void draw();                   // 画日期+时间（白字横排）
   void poll();                   // 周期检查 Wi-Fi 掉线/恢复 + 配网状态机（主循环调用）
@@ -37,6 +38,7 @@ private:
 
   void _applyProvisioning();                     // 退出热点 → 尝试连接已保存网络（成功则恢复正常模式）
   void _enterProvisioning();                     // 进入配网模式（开热点）
+  void _reconnectAfterDelete();                  // 删除当前连接网络后：断开并以剩余配置重连（失败进配网模式）
 
   bool _enabled = false;
   bool _needsProvisioning = false;   // 需要配网（无配置/全部连不上）
@@ -45,6 +47,7 @@ private:
   uint32_t _apStartAt = 0;           // 配网开始时刻（无人连接超时深睡用）
   uint32_t _applyProvAt = 0;         // 稍后尝试连接已保存网络的时刻
   uint32_t _enterProvAt = 0;         // 稍后进入配网模式的时刻
+  uint32_t _reconnectAt = 0;         // 稍后以剩余配置重新连接的时刻
   VisibleAP _visible[16];
   uint8_t   _visibleCount = 0;
 

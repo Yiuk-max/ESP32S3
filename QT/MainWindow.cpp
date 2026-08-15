@@ -1,11 +1,13 @@
-// MainWindow.cpp — 主窗口核心：构造函数 + 监控页构建 + 连接/状态/通用工具
+// MainWindow.cpp — 主窗口核心：构造函数 + 监控页 + 设置页容器 + 连接/状态/通用工具
 // 页面与槽按职责拆分（类成员函数可分布多个 .cpp）：
-//   MainWindowControlPage.cpp  控制页（灯效/模式/亮度）
+//   MainWindowControlPage.cpp  设置页·显示与亮度子页（灯效/模式/亮度）
 //   MainWindowGifPage.cpp      表情包管理页
-//   MainWindowAiPage.cpp       AI 设置页
+//   MainWindowAiPage.cpp       设置页·AI 设置子页
+//   MainWindowWifiPage.cpp     设置页·配网子页
 #include "MainWindow.h"
 #include "ChatPage.h"
 #include "MainWindowSensorPage.h"
+#include "Autostart.h"
 
 #include <QLineEdit>
 #include <QSpinBox>
@@ -34,6 +36,12 @@
 #include <QTableWidget>
 #include <QHeaderView>
 #include <QNetworkInterface>
+#include <QSystemTrayIcon>
+#include <QMenu>
+#include <QAction>
+#include <QCloseEvent>
+#include <QEvent>
+#include <QApplication>
 
 MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent)
@@ -73,22 +81,19 @@ MainWindow::MainWindow(QWidget* parent)
     QWidget* central = new QWidget(this);
     QVBoxLayout* root = new QVBoxLayout(central);
 
-    // 五个页面：监控 / 控制 / 表情包管理 / AI 设置 / AI 对话
+    // 五个页面：监控 / 表情包管理 / AI 对话 / 传感器面板 / 设置（最后，内含 显示与亮度/AI/配网）
     QTabWidget* tabs = new QTabWidget(central);
-    m_tabs = tabs;   // 自动切到“配网”页用
+    m_tabs = tabs;   // 自动切到“设置 → 配网”页用
     QWidget* monPage = new QWidget(tabs);
     QVBoxLayout* monLay = new QVBoxLayout(monPage);
     monLay->addWidget(connBox);
     monLay->addLayout(grid, 1);
     monLay->addWidget(logBox, 1);
     tabs->addTab(monPage, QStringLiteral("监控"));
-    tabs->addTab(buildControlPage(), QStringLiteral("控制"));
     tabs->addTab(buildGifPage(), QStringLiteral("表情包管理"));
-    tabs->addTab(buildAiPage(), QStringLiteral("AI 设置"));
     tabs->addTab(buildChatPage(), QStringLiteral("AI 对话"));
     tabs->addTab(buildSensorPage(), QStringLiteral("传感器面板"));
-    m_wifiPage = buildWifiPage();
-    tabs->addTab(m_wifiPage, QStringLiteral("配网"));
+    tabs->addTab(buildSettingsPage(), QStringLiteral("设置"));
     // 顶部标签：选中态加蓝色下划线 + 浅蓝底，避免与页面内容混淆
     tabs->setStyleSheet(QStringLiteral(R"(
         QTabBar::tab {
@@ -109,6 +114,7 @@ MainWindow::MainWindow(QWidget* parent)
 
     // 信号
     connect(m_connectBtn, &QPushButton::clicked, this, &MainWindow::onConnectClicked);
+    connect(m_autostartCheck, &QCheckBox::toggled, this, &MainWindow::onAutostartToggled);
     connect(m_client, &TelemetryClient::connected,      this, &MainWindow::onClientConnected);
     connect(m_client, &TelemetryClient::disconnected,   this, &MainWindow::onClientDisconnected);
     connect(m_client, &TelemetryClient::errorOccurred,  this, &MainWindow::onClientError);
@@ -156,10 +162,9 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_deleteBtn,  &QPushButton::clicked, this, &MainWindow::onDeleteAnim);
     connect(m_aiSaveBtn,  &QPushButton::clicked, this, &MainWindow::onAiSaveClicked);
 
-    // 配网页
+    // 设置页·配网子页
     connect(m_client, &TelemetryClient::wifiConfigReceived, this, &MainWindow::onWifiConfigReceived);
     connect(m_wifiAddBtn,   &QPushButton::clicked, this, &MainWindow::onAddWifiClicked);
-    connect(m_wifiClearBtn, &QPushButton::clicked, this, &MainWindow::onClearWifiClicked);
 
     // AI 对话页：板端动画列表同步给聊天页（注入 system prompt，供 AI 准确调用 play_emoji）
     connect(m_client, &TelemetryClient::animListReceived, m_chatPage, &ChatPage::onBoardAnimList);
@@ -181,7 +186,7 @@ MainWindow::MainWindow(QWidget* parent)
     upTimer->start(1000);
 
     // 配网自动探测：未连接且本机处于设备热点网段(192.168.4.x)时，
-    // 自动尝试连接板子热点 IP 192.168.4.1 → 连上后自动切到“配网”页
+    // 自动尝试连接板子热点 IP 192.168.4.1 → 连上后自动切到“设置 → 配网”页
     m_provProbeTimer = new QTimer(this);
     m_provProbeTimer->setInterval(5000);
     connect(m_provProbeTimer, &QTimer::timeout, this, &MainWindow::onProvProbeTimeout);
@@ -199,6 +204,15 @@ MainWindow::MainWindow(QWidget* parent)
 
     // 本地配置：启动时读取（无文件则按默认参数新建），应用到连接框/日志刷新频率
     loadLocalConfig();
+
+    // 系统托盘：最小化/关闭时收进托盘（托盘菜单“退出”才是真正退出）
+    initTray();
+
+    // 开机自启动：勾选状态以“启动”文件夹快捷方式是否真实存在为准
+    {
+        QSignalBlocker b(m_autostartCheck);
+        m_autostartCheck->setChecked(Autostart::isEnabled());
+    }
 
     setConnState("未连接", "#888888");
     onLog(QStringLiteral("就绪：输入板子 IP 后点击“连接”（默认端口 %1）").arg(m_portSpin->value()));
@@ -230,6 +244,13 @@ QWidget* MainWindow::buildConnectionBox() {
     m_connDot->setFixedSize(14, 14);
     lay->addWidget(m_connDot);
     lay->addWidget(m_connStateLabel);
+
+    // 开机自启动：在“启动”文件夹创建快捷方式（不修改注册表），开机直接进托盘
+    lay->addSpacing(16);
+    m_autostartCheck = new QCheckBox(QStringLiteral("开机自启动（托盘运行）"), box);
+    m_autostartCheck->setToolTip(QStringLiteral("勾选后开机自动运行本程序并直接进入系统托盘。\n"
+                                                "实现方式：在系统“启动”文件夹创建快捷方式，不修改注册表。"));
+    lay->addWidget(m_autostartCheck);
 
     lay->addStretch(1);
     return box;
@@ -353,7 +374,7 @@ void MainWindow::onClientConnected() {
     m_animStatus->setText("已连接，正在获取动画列表...");
     m_client->requestAnimList();
 
-    // AI 设置页：启用控件并读取板端配置
+    // 设置页·AI 设置子页：启用控件并读取板端配置
     m_aiVendor->setEnabled(true);
     m_aiBaseUrl->setEnabled(true);
     m_aiModel->setEnabled(true);
@@ -365,11 +386,10 @@ void MainWindow::onClientConnected() {
     // 传感器面板页：启用推送相关控件
     if (m_sensorPage) m_sensorPage->onClientConnected();
 
-    // 配网页：启用控件并读取板端网络配置
+    // 设置页·配网子页：启用控件并读取板端网络配置
     m_wifiSsidEdit->setEnabled(true);
     m_wifiPassEdit->setEnabled(true);
     m_wifiAddBtn->setEnabled(true);
-    m_wifiClearBtn->setEnabled(true);
     m_wifiStatus->setText("已连接，正在读取板端网络配置...");
     m_wifiStatus->setStyleSheet(QString());
     m_client->requestWifiConfig();
@@ -398,7 +418,7 @@ void MainWindow::onClientDisconnected() {
     m_uploadBar->setValue(0);
     m_animStatus->setText("未连接");
 
-    // AI 设置页复位
+    // 设置页·AI 设置子页复位
     m_aiVendor->setEnabled(false);
     m_aiBaseUrl->setEnabled(false);
     m_aiModel->setEnabled(false);
@@ -412,11 +432,10 @@ void MainWindow::onClientDisconnected() {
     // 传感器面板页：停止推送、禁用按钮（LHM 采集仍可用）
     if (m_sensorPage) m_sensorPage->onClientDisconnected();
 
-    // 配网页复位
+    // 设置页·配网子页复位
     m_wifiSsidEdit->setEnabled(false);
     m_wifiPassEdit->setEnabled(false);
     m_wifiAddBtn->setEnabled(false);
-    m_wifiClearBtn->setEnabled(false);
     m_wifiSsidEdit->clear();
     m_wifiPassEdit->clear();
     m_wifiTable->setRowCount(0);
@@ -504,15 +523,13 @@ void MainWindow::onStatusReceived(const StatusData& s) {
     }
     m_ipLabel->setText(s.localIp.isEmpty() ? "--" : s.localIp);
 
-    // 配网页：板端是否处于配网(AP)热点模式
-    // 上升沿（由非配网 → 配网）自动切到“配网”页，用户可直接添加 Wi-Fi
+    // 设置页·配网子页：板端是否处于配网(AP)热点模式
+    // 上升沿（由非配网 → 配网）自动切到“设置 → 配网”子页，用户可直接添加 Wi-Fi
     if (s.apMode) {
         if (!m_boardApMode) {
             m_boardApMode = true;
-            if (m_tabs && m_wifiPage) {
-                m_tabs->setCurrentWidget(m_wifiPage);
-                showToast(QStringLiteral("板端处于配网模式，请在本页添加 Wi-Fi"), false);
-            }
+            switchToWifiPage();
+            showToast(QStringLiteral("板端处于配网模式，请在“设置 → 配网”页添加 Wi-Fi"), false);
         }
         m_wifiApLabel->setText(QStringLiteral("⚠ 板端处于配网热点模式（无网络配置或全部连不上）"));
         m_wifiApLabel->setStyleSheet(QStringLiteral("color:#b45309;background:#fef3c7;border-radius:4px;padding:6px 10px;font-weight:600;"));
@@ -635,7 +652,7 @@ void MainWindow::onCommandAcked(const QString& cmd, bool ok) {
         if (m_chatPage) m_chatPage->notifyPlayAnimResult(ok);
         return;
     }
-    // 配网页：新增/更新网络配置的 ack
+    // 设置页·配网子页：新增/更新网络配置的 ack
     if (cmd == "add_wifi_config") {
         if (ok) {
             m_wifiStatus->setText("✓ 已保存，板端正在连接新网络...");
@@ -649,14 +666,14 @@ void MainWindow::onCommandAcked(const QString& cmd, bool ok) {
         }
         return;
     }
-    // 配网页：清空网络配置的 ack（清空后板端进入配网模式，连接会断开）
-    if (cmd == "clear_wifi_config") {
+    // 设置页·配网子页：删除单个网络配置的 ack（删除当前连接的网络时板端会自动重连剩余网络）
+    if (cmd == "remove_wifi_config") {
         if (ok) {
-            m_wifiStatus->setText("✓ 已清空，板端进入配网模式（断连后连接设备热点 esp32s3）");
+            m_wifiStatus->setText("✓ 已删除");
             m_wifiStatus->setStyleSheet(QStringLiteral("color:#2ecc71;"));
-            m_client->requestWifiConfig();
+            m_client->requestWifiConfig();   // 回读最新配置
         } else {
-            m_wifiStatus->setText("✗ 清空失败");
+            m_wifiStatus->setText("✗ 删除失败（该网络不存在）");
             m_wifiStatus->setStyleSheet(QStringLiteral("color:#e74c3c;"));
         }
         return;
@@ -725,7 +742,7 @@ void MainWindow::saveLocalConfig() {
 }
 
 // ---------------------------------------------------------------
-// 第五个页面：AI 对话（DeepSeek function_calling → 板子播表情包）
+// AI 对话页（DeepSeek function_calling → 板子播表情包）
 // ---------------------------------------------------------------
 QWidget* MainWindow::buildChatPage() {
     m_chatPage = new ChatPage(m_client, this);
@@ -733,11 +750,47 @@ QWidget* MainWindow::buildChatPage() {
 }
 
 // ---------------------------------------------------------------
-// 第六个页面：传感器面板（LHM 采集 → sensor_batch 推送板子）
+// 传感器面板页（LHM 采集 → sensor_batch 推送板子）
 // ---------------------------------------------------------------
 QWidget* MainWindow::buildSensorPage() {
     m_sensorPage = new MainWindowSensorPage(m_client, this);
     return m_sensorPage;
+}
+
+// ---------------------------------------------------------------
+// 设置页（最后一个 Tab）：内含 显示与亮度 / AI 设置 / 配网 三个子页
+// ---------------------------------------------------------------
+QWidget* MainWindow::buildSettingsPage() {
+    // 设置页（主 Tab 最后一页）：内部用独立 QTabWidget 承载三个子页。
+    // 注意两点：① 用普通 QWidget 容器包裹内层 QTabWidget，而不是直接把 QTabWidget 当外层 tab 页，
+    //    避免嵌套 QTabWidget 在 reparent 到外层 pane 时布局异常导致子标签不显示；
+    // ② 内层 QTabWidget 单独设置样式表，不继承主 Tab 的透明样式，确保“显示与亮度/AI 设置/配网”三个子标签始终可见。
+    QWidget* page = new QWidget(this);
+    QVBoxLayout* lay = new QVBoxLayout(page);
+    lay->setContentsMargins(0, 0, 0, 0);
+
+    m_settingsTabs = new QTabWidget(page);
+    m_settingsTabs->setStyleSheet(QStringLiteral(
+        "QTabWidget::pane { border: none; }"
+        "QTabBar::tab { background: transparent; color: #55555c; padding: 6px 14px;"
+        "  margin-right: 2px; border: none; border-bottom: 2px solid transparent; font-size: 13px; }"
+        "QTabBar::tab:selected { color: #1f6feb; border-bottom: 2px solid #1f6feb;"
+        "  background: rgba(31, 111, 235, 0.10); font-weight: 600; }"
+        "QTabBar::tab:hover:!selected { color: #333333; background: rgba(0, 0, 0, 0.05); }"));
+    m_settingsTabs->addTab(buildControlPage(), QStringLiteral("显示与亮度"));
+    m_settingsTabs->addTab(buildAiPage(), QStringLiteral("AI 设置"));
+    m_wifiPage = buildWifiPage();
+    m_settingsTabs->addTab(m_wifiPage, QStringLiteral("配网"));
+
+    lay->addWidget(m_settingsTabs);
+    return page;
+}
+
+// 自动切到“设置 → 配网”子页（板端处于配网热点模式/回读配置时调用）
+void MainWindow::switchToWifiPage() {
+    if (!m_tabs || !m_settingsTabs || !m_wifiPage) return;
+    m_tabs->setCurrentWidget(m_settingsTabs);
+    m_settingsTabs->setCurrentWidget(m_wifiPage);
 }
 
 QString MainWindow::toolsDir() const {
@@ -795,6 +848,97 @@ void MainWindow::adjustToastGeometry() {
 void MainWindow::resizeEvent(QResizeEvent* e) {
     QMainWindow::resizeEvent(e);
     adjustToastGeometry();
+}
+
+// ---------------------------------------------------------------
+// 系统托盘：最小化/关闭 → 收进托盘；托盘菜单“退出”才是真正退出
+// ---------------------------------------------------------------
+void MainWindow::initTray() {
+    if (!QSystemTrayIcon::isSystemTrayAvailable()) return;   // 系统无托盘（少见）→ 按普通窗口行为
+
+    m_trayIcon = new QSystemTrayIcon(windowIcon(), this);
+    m_trayIcon->setToolTip(QStringLiteral("ESP32-S3 遥测面板"));
+
+    m_trayMenu = new QMenu(this);
+    QAction* showAct = m_trayMenu->addAction(QStringLiteral("显示主窗口"));
+    m_trayMenu->addSeparator();
+    QAction* quitAct = m_trayMenu->addAction(QStringLiteral("退出"));
+    m_trayIcon->setContextMenu(m_trayMenu);
+
+    connect(showAct, &QAction::triggered, this, [this]() { showMainWindow(); });
+    connect(quitAct, &QAction::triggered, this, [this]() {
+        m_quitRequested = true;
+        if (m_trayIcon) m_trayIcon->hide();
+        QApplication::quit();
+    });
+    connect(m_trayIcon, &QSystemTrayIcon::activated, this,
+            [this](QSystemTrayIcon::ActivationReason reason) {
+                if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
+                    showMainWindow();
+            });
+
+    m_trayIcon->show();
+}
+
+// 隐藏到托盘（首次隐藏弹一条气泡提示）
+void MainWindow::hideToTray() {
+    hide();
+    if (!m_trayHintShown && m_trayIcon) {
+        m_trayHintShown = true;
+        m_trayIcon->showMessage(QStringLiteral("ESP32-S3 遥测面板"),
+                                QStringLiteral("已最小化到系统托盘，双击图标可恢复窗口。"),
+                                QSystemTrayIcon::Information, 3000);
+    }
+}
+
+// 从托盘恢复主窗口
+void MainWindow::showMainWindow() {
+    showNormal();          // 从最小化/托盘状态恢复
+    raise();
+    activateWindow();
+}
+
+// 开机自启动（--tray）：直接托盘运行，不显示主窗口
+void MainWindow::startInTray() {
+    m_trayHintShown = true;          // 自启动时不弹“已最小化到托盘”气泡
+    hide();                          // 不显示主窗口（托盘图标已在构造函数里显示）
+}
+
+// 开机自启动开关：创建/删除“启动”文件夹里的快捷方式（不碰注册表）
+void MainWindow::onAutostartToggled(bool checked) {
+    if (checked == Autostart::isEnabled()) return;   // 状态已一致（如启动时的初始化）
+    const bool ok = checked ? Autostart::enable() : Autostart::disable();
+    if (ok) {
+        onLog(checked ? QStringLiteral("[自启动] 已开启：开机自动运行（托盘）")
+                      : QStringLiteral("[自启动] 已关闭"));
+        showToast(checked ? QStringLiteral("已开启开机自启动（托盘运行）")
+                          : QStringLiteral("已关闭开机自启动"));
+    } else {
+        onLog(QStringLiteral("[自启动] 设置失败"));
+        showToast(checked ? QStringLiteral("开启自启动失败")
+                          : QStringLiteral("关闭自启动失败"), true);
+        // 恢复勾选到实际状态
+        QSignalBlocker b(m_autostartCheck);
+        m_autostartCheck->setChecked(Autostart::isEnabled());
+    }
+}
+
+// 最小化 → 收进托盘（任务栏图标消失，程序继续后台运行）
+void MainWindow::changeEvent(QEvent* e) {
+    QMainWindow::changeEvent(e);
+    if (e->type() == QEvent::WindowStateChange && isMinimized() && m_trayIcon) {
+        QTimer::singleShot(0, this, [this]() { hideToTray(); });
+    }
+}
+
+// 点关闭 = 收进托盘（不是退出）；托盘菜单“退出”才真正退出
+void MainWindow::closeEvent(QCloseEvent* e) {
+    if (m_quitRequested || !m_trayIcon) {
+        e->accept();
+        return;
+    }
+    e->ignore();
+    hideToTray();
 }
 
 // ---------------------------------------------------------------

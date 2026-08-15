@@ -1,0 +1,27 @@
+{
+    "host": "192.168.137.2",
+    "lhm_url": "http://localhost:8085/data.json",
+    "log_freq_ms": 3000,
+    "port": 9999,
+    "sensor_push_period_ms": 1000,
+    "sensor_slots": {
+        "cpu": {
+            "max": 100,
+            "min": 0,
+            "name": "CPU Total",
+            "sensor": "/intelcpu/0/load/0"
+        },
+        "gpu": {
+            "max": 100,
+            "min": 0,
+            "name": "GPU Core",
+            "sensor": "/gpu-nvidia/0/load/0"
+        },
+        "ram": {
+            "max": 100,
+            "min": 0,
+            "name": "Memory",
+            "sensor": "/ram/load/0"
+        }
+    }
+}

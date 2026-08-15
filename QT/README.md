@@ -58,7 +58,7 @@ cd QT/build/Desktop_Qt_6_11_1_MinGW_64_bit-Release
    > 程序是 **GUI 子系统**：启动没有黑框 cmd 控制台，关闭窗口即正常退出。
    > 上传 GIF 时调用的 `cmd` 窗口也会被隐藏。
 4. 连接成功后面板每秒自动刷新；下方日志区可看到往返的 JSON。
-5. 切到 **控制** 页面，可点选：
+5. 切到 **设置** 页面 → **显示与亮度** 子页，可点选：
    - **背板 RGB 灯**：默认（跟随播放画面主题色）/ 彩虹渐变 / 白色渐变（呼吸）/ 关闭
    - **显示模式**：时间屏幕（**默认**）/ 表情包轮播 / 双模式轮流（表情包 ↔ 时间屏幕）/ 传感器面板（单独模式，需在“传感器面板”页推送数据）
    点选后立即发送到板子，下方会显示“已应用”或“应用失败”。
@@ -72,7 +72,7 @@ cd QT/build/Desktop_Qt_6_11_1_MinGW_64_bit-Release
 
    > 上传依赖 Python 3 + Pillow + numpy，安装时务必勾选 *Add Python to PATH*。
    > 编译后 `tools/`（含 `gif_prepare.py` 与 `run.bat`）会自动复制到可执行文件旁。
-7. 切到 **AI 设置** 页面，可修改板端 AI 基础配置（存 `/ai_config.json`，重启不丢）：
+7. 切到 **设置** 页面 → **AI 设置** 子页，可修改板端 AI 基础配置（存 `/ai_config.json`，重启不丢）：
    - **启用 AI 功能** 开关、**模型商**（目前仅 DeepSeek）、**API 地址**（默认 `https://api.deepseek.com`）、
      **模型**（`deepseek-chat` / `deepseek-reasoner`，可手动输入）、**API Key**（密码框，留空 = 不修改板端已有 Key）、
      **AI 人格/系统提示词**；点页面右下角 **保存** 按钮即写回板端。
@@ -80,7 +80,7 @@ cd QT/build/Desktop_Qt_6_11_1_MinGW_64_bit-Release
 8. 切到 **AI 对话** 页面，可和板子的 AI 助手聊天（**对话由上位机直接 HTTPS 调 DeepSeek**）：
    - **API Key 只使用板端保存的 Key**（Key 存在板子 `/ai_config.json`，`get_ai_config` 回传明文，
      上位机日志对含 Key 的包已打码）。模型自动同步自板端 AI 配置
-     （也可在 AI 设置页改）。
+     （也可在 设置→AI 设置 页改）。
    - 底部为 **web 聊天风格输入框**：Enter 发送、Shift+Enter 换行（支持多行自动增高）。
    - AI 回复期间，顶部模型名 `deepseek` 右侧显示 **●●● 正在思考**（点点动画），回复完成后自动消失。
    - AI 判定需要配表情包时，会通过 **function_calling** 调用 `play_emoji` 工具，
@@ -89,7 +89,7 @@ cd QT/build/Desktop_Qt_6_11_1_MinGW_64_bit-Release
      **临时播放**：锁定该表情包连续播 10s 后自动切回原显示模式；10s 内再次调用则切到新表情包并重新计时。
      每次成功回复后会在气泡下方显示**总耗时**（含工具调用轮次）。
    - 板端可用表情包列表（连接后自动拉取）会注入 AI 的 system prompt，保证 AI 调用时名称准确。
-   - 想测 function_calling，可在 **AI 设置** 页把人设写成引导语，例如：
+   - 想测 function_calling，可在 **设置 → AI 设置** 页把人设写成引导语，例如：
      “你是这台表情包播放器的小助手，用户提到情绪/动作/需求时，主动调用 play_emoji 播放合适表情包。”
 9. 切到 **传感器面板** 页面，可把电脑的硬件实时数据（CPU/GPU/内存/磁盘）推上板子显示：
    - 前置：本机运行 **Libre Hardware Monitor**（勾选 Start Minimized，默认 http://localhost:8085/data.json）。
@@ -102,17 +102,18 @@ cd QT/build/Desktop_Qt_6_11_1_MinGW_64_bit-Release
    - 板端槽位**按 `k` 键（cpu/gpu/ram/disk）定位**，未在 batch 里的槽位显示 `--`（取消指派后板端自动清空）；
      传感器暂不可用时该槽跳过推送，板端同样显示 `--`。
    - 点 **停止** 只停止推送（板子保留上次画面）；点 **清空板端** 发 `sensor_clear` 清空板端槽位
-     （回时钟/表情包等模式需在“控制”页手动切换）。
+     （回时钟/表情包等模式需在“设置 → 显示与亮度”页手动切换）。
    - 底部状态栏与板端一致：IP / WIFI 连接状态。
-10. 切到 **配网** 页面，可管理板端保存的网络配置（存 `/wifi_config.json`，最多 3 个）：
+10. 切到 **设置** 页面 → **配网** 子页，可管理板端保存的网络配置（存 `/wifi_config.json`，最多 3 个）：
       - 板子无网络配置或全部连不上时，会自动开启配网热点 `esp32s3`（开放网络，无密码）并显示在 LCD 上；
       - **手机/电脑连上该热点后，浏览器会自动弹出配网页**（captive portal；没自动弹就手动打开
         `http://192.168.4.1`），输入你家/公司 Wi-Fi 名与密码点“保存并连接”即可（网页配网与上位机互不冲突）；
-      - 用本程序配网：连上热点后，**本程序会自动连接板子热点 IP 192.168.4.1 并自动进入本页**
+      - 用本程序配网：连上热点后，**本程序会自动连接板子热点 IP 192.168.4.1 并自动进入“设置 → 配网”页**
         （也可在“监控”页手动把板子 IP 填 192.168.4.1、端口 9999 后点连接）；
         然后输入 Wi-Fi 名（SSID）与密码，点 **添加**，板子保存后自动退出热点并连接新网络（连接顺序 = 配置顺序，从上到下）；
-      - 点 **清空全部网络** 可清空板端配置，板子随即进入配网模式（当前连接会断开）；
-      - 连接板子时（监控页 `本地 IP` / 配网页提示条）会显示板子是否处于配网模式。
+      - 列表每行带 **删除** 按钮：可删除单个网络；删除当前连接的网络时板子自动重连剩余网络，
+        删光后板子进入配网模式（当前连接会断开）；
+      - 连接板子时（监控页 `本地 IP` / 设置→配网页提示条）会显示板子是否处于配网模式。
 
 ## 本地配置（config.json）
 
@@ -137,6 +138,18 @@ cd QT/build/Desktop_Qt_6_11_1_MinGW_64_bit-Release
 - **自动连接**：启动时成功读取到上次配置，会用上次的 IP/端口**自动尝试连接一次**（首次启动/配置文件损坏回退默认值时不会自动连）；
   失败则在连接区显示“连接失败”，手动点“连接”即可重试。
 - 配置文件跟随程序走（免安装，无需写注册表），删除该文件即恢复默认参数。
+
+## 开机自启动
+
+“监控”页连接框右侧有 **开机自启动（托盘运行）** 复选框：
+
+- 勾选 → 在系统“启动”文件夹创建快捷方式（`ESP32TelemetryPanel.lnk`，带 `--tray` 参数），
+  开机自动运行本程序并**直接进入系统托盘**（不弹主窗口，双击托盘图标恢复）；
+- 取消勾选 → 删除该快捷方式。
+
+> **绝不修改注册表**：只增删“启动”文件夹里我们自己命名的这一个快捷方式，
+> 不写 `HKCU/HKLM` 的 Run 键，也不影响其它自启动项。
+> 命令行也可用 `Esp32TelemetryPanel.exe --tray` 直接以托盘方式启动。
 
 ## 打包 / 发布（生成免安装 release）
 
@@ -174,6 +187,7 @@ cd QT/build/Desktop_Qt_6_11_1_MinGW_64_bit-Release
 {"cmd":"add_wifi_config","ssid":"mywifi","pass":"mypass"}
                                                     // 新增/更新一个网络（最多 3 个；配网模式下保存后自动连接）
 {"cmd":"clear_wifi_config"}                      // 清空全部网络配置 → 板端进入配网模式
+{"cmd":"remove_wifi_config","ssid":"mywifi"}    // 删除单个网络（配网页每行“删除”按钮；删光进配网模式）
 {"cmd":"ping"}                                    // 连通性测试
 ```
 
@@ -253,13 +267,14 @@ cd QT/build/Desktop_Qt_6_11_1_MinGW_64_bit-Release
 QT/
 ├── CMakeLists.txt          ← Qt Creator 打开这个（GUI 子系统 + 图标）
 ├── main.cpp                ← 程序入口
+├── Autostart.h/.cpp        ← 开机自启动（“启动”文件夹快捷方式，不碰注册表）
 ├── LocalConfig.h/.cpp      ← 本地配置（config.json：IP/端口/日志刷新频率，启动读取+变更保存）
 ├── MainWindow.h            ← 主窗口类声明（所有成员/槽/控件指针）
-├── MainWindow.cpp          ← 构造函数 + 监控页 + 连接/状态/通用工具
-├── MainWindowControlPage.cpp ← 控制页（灯效 / 显示模式 / 亮度）
-├── MainWindowWifiPage.cpp   ← 配网页（板端网络配置管理）
+├── MainWindow.cpp          ← 构造函数 + 监控页 + 设置页容器 + 连接/状态/通用工具
+├── MainWindowControlPage.cpp ← 设置页·显示与亮度子页（灯效 / 显示模式 / 亮度）
+├── MainWindowWifiPage.cpp   ← 设置页·配网子页（板端网络配置管理）
 ├── MainWindowGifPage.cpp   ← 表情包管理页（列表 / 预览 / 播放 / 上传 / 删除）
-├── MainWindowAiPage.cpp    ← AI 设置页（基础配置读写）
+├── MainWindowAiPage.cpp    ← 设置页·AI 设置子页（基础配置读写）
 ├── MainWindowSensorPage.cpp ← 传感器面板页（LHM 拉取 + 预览指派 + 周期推送）
 ├── SensorPanelPreview.h/.cpp ← 板端传感器面板预览（320x172 逻辑画布，与板端布局一致）
 ├── ChatPage.h/.cpp         ← AI 对话页（DeepSeek 聊天 + function_calling → 板子播表情包）

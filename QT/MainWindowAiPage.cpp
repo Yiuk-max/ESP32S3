@@ -1,4 +1,4 @@
-// MainWindowAiPage.cpp — AI 设置页：基础配置读写（存板端 /ai_config.json）
+// MainWindowAiPage.cpp — 设置页·AI 设置子页：基础配置读写（存板端 /ai_config.json）
 #include "MainWindow.h"
 #include "ChatPage.h"
 
@@ -14,7 +14,7 @@
 #include <QWidget>
 
 // ---------------------------------------------------------------
-// 第四个页面：AI 设置（基础配置，存板端 /ai_config.json）
+// 设置页·子页二：AI 设置（基础配置，存板端 /ai_config.json）
 // ---------------------------------------------------------------
 QWidget* MainWindow::buildAiPage() {
     QWidget* page = new QWidget(this);
@@ -71,7 +71,7 @@ QWidget* MainWindow::buildAiPage() {
     return page;
 }
 
-// AI 设置页：回读板端配置填充到界面
+// 设置页·AI 设置子页：回读板端配置填充到界面
 void MainWindow::onAiConfigReceived(const AiConfigData& cfg) {
     if (!cfg.valid) return;
 
@@ -98,7 +98,7 @@ void MainWindow::onAiConfigReceived(const AiConfigData& cfg) {
         m_chatPage->applyAiConfig(cfg.baseUrl, cfg.model, cfg.systemPrompt, true, cfg.apiKey);
 }
 
-// AI 设置页：保存到板子
+// 设置页·AI 设置子页：保存到板子
 void MainWindow::onAiSaveClicked() {
     if (!m_client->isConnected()) {
         m_aiStatus->setText("未连接：无法保存");

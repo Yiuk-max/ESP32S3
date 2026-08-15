@@ -323,6 +323,22 @@ void TelemetryServer::_handleCommand(const String& line) {
     wifiConfigClear();
     _ack("clear_wifi_config", true);
     if (!clockMgr.isApMode()) clockMgr.requestEnterProvisioning();
+  } else if (cmd == "remove_wifi_config") { // 删除一个网络（配网页每行“删除”按钮）
+    String ssid = _extractParam(line, "ssid");
+    bool ok = wifiConfigRemove(ssid);
+    _ack("remove_wifi_config", ok);
+    if (ok && !clockMgr.isApMode()) {
+      if (wifiConfigCount == 0) {
+        clockMgr.requestEnterProvisioning();   // 删光 → 进配网模式（设备不失联）
+      } else {
+        // 删的是当前连接的网络 → 断开并以剩余配置重新连接
+        String cur = WiFi.SSID();
+        cur.trim();
+        String s = ssid;
+        s.trim();
+        if (cur == s) clockMgr.requestReconnect();
+      }
+    }
   } else if (cmd == "get_ai_config") {  // 读 AI 基础配置（key 只回掩码）
     _sendLine("{\"type\":\"ai_config\",\"config\":" + aiConfigToJson() + "}");
   } else if (cmd == "set_ai_config") {  // 写 AI 基础配置（api_key 为空=保留原 key）

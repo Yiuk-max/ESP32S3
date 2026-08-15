@@ -76,7 +76,7 @@ struct AiConfigData {
     QString systemPrompt;       // AI 人格/系统提示词
 };
 
-// 板端网络配置（配网页用）：一条 {SSID, 密码}（对应 /wifi_config.json）
+// 板端网络配置（设置页·配网子页用）：一条 {SSID, 密码}（对应 /wifi_config.json）
 struct WifiConfigItem {
     QString ssid;
     QString pass;
@@ -105,6 +105,7 @@ public slots:
     void requestWifiConfig();                                   // 读板端网络配置（get_wifi_config）
     void addWifiConfig(const QString& ssid, const QString& pass);  // 新增/更新一个网络（最多 3 个）
     void clearWifiConfig();                                     // 清空全部网络配置 → 板端进入配网模式
+    void removeWifiConfig(const QString& ssid);                 // 删除一个网络配置（设置页·配网子页每行“删除”）
 
     // ---- AI 配置 ----
     void requestAiConfig();                     // 读板端 AI 配置（key 只回掩码）

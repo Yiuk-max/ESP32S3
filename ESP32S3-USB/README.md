@@ -8,7 +8,7 @@
   CPU/GPU/RAM/DISK 数据（大数值 + 进度条 + 趋势折线 + 底栏 IP/WIFI 状态）
 
 > **默认显示模式：时间屏幕。**
-> 开机联网成功后默认只显示时间屏幕（表情包轮播 / 双模式轮流需在上位机“控制”页手动切换）；
+> 开机联网成功后默认只显示时间屏幕（表情包轮播 / 双模式轮流需在上位机“设置 → 显示与亮度”页手动切换）；
 > 传感器面板为**独立模式**：需上位机“传感器面板”页点“应用并开始推送”后自动切过去；
 > 未联网时时间屏幕不可用，自动降级播放表情包。
 
@@ -166,7 +166,7 @@ AnimationPlayer/
 // 启动时从文件读取，不再在 config.h 里写死连接网络：
 //   - 无配置/全部连不上 → 自动开启配网热点(AP) esp32s3（开放网络，无密码），
 //     配网方式二选一：① 手机/电脑连上热点后浏览器自动弹配网页（http://192.168.4.1）；
-//     ② 上位机“配网”页新增网络。保存后板子自动退出热点并连接新网络；
+//     ② 上位机“设置 → 配网”页新增网络。保存后板子自动退出热点并连接新网络；
 //   - 以下 WIFI_DEFAULT_* 仅在首次创建 /wifi_config.json 时填充一次（开发默认）。
 #define WIFI_CONFIG_MAX       3            // 最多保存 3 个网络
 #define WIFI_DEFAULT_SSID_1   "-YIUK-"    // 开发默认：电脑热点
@@ -212,7 +212,7 @@ AnimationPlayer/
     名称与密码点“保存并连接”即可。实现：AP 模式同时开 DNS(53) + HTTP(80)，
     任意域名解析到 `192.168.4.1`，任意路径 302 到 `/`（`WebProvisioner.h/.cpp`，
     用 ESP32 核心自带的 `DNSServer` + `WebServer`，无需额外装库）。
-  - **上位机配网**：连上热点后，Qt 上位机“配网”页添加 Wi-Fi（见 §7）。
+  - **上位机配网**：连上热点后，Qt 上位机“设置 → 配网”页添加 Wi-Fi（见 §7）。
   保存成功后板子自动退出热点、连接新网络（连不上会重新开热点，两种方式都可用）。
 - 配网模式无人连接超过 `AP_PROVISION_TIMEOUT_MS`（默认 10 分钟）→ 深睡关机节能，
   每 `AP_SLEEP_WAKE_MS`（15 分钟）定时唤醒再试；网页/上位机有客户端在操作时会续期不关机。
@@ -269,17 +269,19 @@ AnimationPlayer/
   上传/删除后发 `{"cmd":"reload_anims"}` 热重载
   - 上传/删除/重命名/刷新期间，板子会**全屏文字提示**（UPLOADING/DELETING/RENAMING/UPDATING），
     完成后自动恢复动画播放；这些操作不再触发重启（SD 遍历统一用 `delay(10)` 真阻塞喂看门狗）
-- AI 基础配置（Qt“AI 设置”页，存板端 `/ai_config.json`）：
+- AI 基础配置（Qt“设置 → AI 设置”页，存板端 `/ai_config.json`）：
   - `{"cmd":"get_ai_config"}` → 板子回 `type=ai_config`（含 enabled/vendor/base_url/model/**api_key（明文，供上位机聊天页直接调用 DeepSeek；上位机日志已打码）**/api_key_set/api_key_masked/system_prompt）
   - `{"cmd":"set_ai_config","enabled":true,"vendor":"deepseek","base_url":"https://api.deepseek.com","model":"deepseek-chat","api_key":"sk-...","system_prompt":"..."}` → 板子保存到 `/ai_config.json` 并回 `type=ack`；
     **`api_key` 字段缺失或为空 = 保留板端已有 Key**（上位机没改就不传）；`system_prompt` 可含中文/引号/换行（协议已做 JSON 转义）
-- 配网 / 网络配置（Qt“配网”页，存板端 `/wifi_config.json`）：
+- 配网 / 网络配置（Qt“设置 → 配网”页，存板端 `/wifi_config.json`）：
   - **网页配网**（板子开热点后自动弹页，手机/电脑通用）：连上热点 `esp32s3`，浏览器打开
     `http://192.168.4.1` 即可填 Wi-Fi 保存（与上位机 TCP 配网互不冲突）
   - 命令 `get_wifi_config` → 板子回 `type=wifi_config`（含 `ap_mode` 与 `networks` 列表）
   - 命令 `add_wifi_config`（参数 `ssid` / `pass`）→ 新增/更新一个网络（最多 3 个，回 `type=ack`）；
     **板子处于配网热点模式时，保存成功后自动退出热点并连接新网络**
   - 命令 `clear_wifi_config` → 清空全部网络配置 → 板子进入配网模式（当前连接会断开）
+  - 命令 `remove_wifi_config`（参数 `ssid`）→ 删除指定网络（配网页每行“删除”按钮；
+    删光进入配网模式；删除当前连接的网络时自动重连剩余网络）
 - 按名播放（AI function_calling / 上位机“表情包管理”页“播放”按钮都会发）：
   - 命令 `play_anim`（参数 `name`）→ 立即播放 `/gifs/<name>`（找不到回 `ok:false`）；
     **临时播放**：不改显示模式，**锁定该表情包连续循环播放** `TEMP_EMOJI_PLAY_MS`（默认 10s）

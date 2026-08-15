@@ -21,3 +21,4 @@ void wifiConfigInit();   // SD 初始化后调用：不存在则创建(默认)�
 void wifiConfigSave();   // 把当前列表写回 /wifi_config.json
 bool wifiConfigAdd(const String& ssid, const String& pass);  // 添加/更新，最多 3 个，成功返回 true
 void wifiConfigClear();  // 清空全部并保存
+bool wifiConfigRemove(const String& ssid);  // 删除指定 SSID（成功返回 true）

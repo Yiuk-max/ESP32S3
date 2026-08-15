@@ -1,4 +1,4 @@
-// MainWindowWifiPage.cpp — 配网页：板端网络配置管理（/wifi_config.json）
+// MainWindowWifiPage.cpp — 设置页·子页三：配网（板端网络配置管理，/wifi_config.json）
 // 板端无网络配置/全部连不上时会自动开启配网热点(AP)，LCD 显示 SSID 与 IP；
 // 连接设备热点后，在本页添加你的 Wi-Fi（SSID+密码，最多 3 个），
 // 板端保存后自动退出热点并连接新网络。
@@ -16,7 +16,7 @@
 #include <QMessageBox>
 
 // ---------------------------------------------------------------
-// 第七个页面：配网（板端网络配置管理）
+// 设置页·子页三：配网（板端网络配置管理）
 // ---------------------------------------------------------------
 QWidget* MainWindow::buildWifiPage() {
     QWidget* page = new QWidget(this);
@@ -41,10 +41,12 @@ QWidget* MainWindow::buildWifiPage() {
     // 已有配置表格
     QGroupBox* listBox = new QGroupBox("板端已保存的网络（连接顺序 = 从上到下）", page);
     QVBoxLayout* listLay = new QVBoxLayout(listBox);
-    m_wifiTable = new QTableWidget(0, 2, listBox);
-    m_wifiTable->setHorizontalHeaderLabels(QStringList() << "SSID" << "密码");
+    m_wifiTable = new QTableWidget(0, 3, listBox);
+    m_wifiTable->setHorizontalHeaderLabels(QStringList() << "SSID" << "密码" << "操作");
     m_wifiTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_wifiTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    m_wifiTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Fixed);
+    m_wifiTable->setColumnWidth(2, 72);
     m_wifiTable->verticalHeader()->setVisible(false);
     m_wifiTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_wifiTable->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -69,13 +71,6 @@ QWidget* MainWindow::buildWifiPage() {
     addLay->addWidget(m_wifiAddBtn);
     v->addWidget(addBox);
 
-    // 操作区
-    QHBoxLayout* opLay = new QHBoxLayout;
-    m_wifiClearBtn = new QPushButton("清空全部网络（板端将进入配网模式）", page);
-    opLay->addWidget(m_wifiClearBtn);
-    opLay->addStretch(1);
-    v->addLayout(opLay);
-
     m_wifiStatus = new QLabel(QStringLiteral("未连接：连接后在此管理板端网络配置"), page);
     m_wifiStatus->setWordWrap(true);
     v->addWidget(m_wifiStatus);
@@ -85,7 +80,6 @@ QWidget* MainWindow::buildWifiPage() {
     m_wifiSsidEdit->setEnabled(false);
     m_wifiPassEdit->setEnabled(false);
     m_wifiAddBtn->setEnabled(false);
-    m_wifiClearBtn->setEnabled(false);
     return page;
 }
 
@@ -95,6 +89,17 @@ void MainWindow::onWifiConfigReceived(const QList<WifiConfigItem>& configs, bool
     for (int i = 0; i < configs.size(); ++i) {
         m_wifiTable->setItem(i, 0, new QTableWidgetItem(configs.at(i).ssid));
         m_wifiTable->setItem(i, 1, new QTableWidgetItem(configs.at(i).pass));
+
+        // 每行“删除”按钮：只删除该条网络配置
+        QPushButton* delBtn = new QPushButton(QStringLiteral("删除"), m_wifiTable);
+        delBtn->setFixedHeight(24);
+        delBtn->setCursor(Qt::PointingHandCursor);
+        delBtn->setStyleSheet(QStringLiteral(
+            "QPushButton{background:#fee2e2;color:#b91c1c;border:none;border-radius:4px;padding:0 14px;font-size:12px;}"
+            "QPushButton:hover{background:#fecaca;}"));
+        const QString ssid = configs.at(i).ssid;
+        connect(delBtn, &QPushButton::clicked, this, [this, ssid]() { onRemoveWifiClicked(ssid); });
+        m_wifiTable->setCellWidget(i, 2, delBtn);
     }
 
     if (apMode) {
@@ -103,8 +108,8 @@ void MainWindow::onWifiConfigReceived(const QList<WifiConfigItem>& configs, bool
         m_wifiApLabel->setStyleSheet(QStringLiteral("color:#b45309;background:#fef3c7;border-radius:4px;padding:6px 10px;font-weight:600;"));
         m_wifiStatus->setText(QStringLiteral("板端等待配网：添加网络后，板端保存并自动连接（约几秒）。"));
         m_wifiStatus->setStyleSheet(QStringLiteral("color:#b45309;"));
-        // 板端处于配网模式 → 自动切到本页，用户可直接输入 Wi-Fi
-        if (m_tabs && m_wifiPage) m_tabs->setCurrentWidget(m_wifiPage);
+        // 板端处于配网模式 → 自动切到“设置 → 配网”子页，用户可直接输入 Wi-Fi
+        switchToWifiPage();
     } else {
         m_wifiApLabel->setText(QStringLiteral("板端已联网（非配网模式），本页可增删板端保存的网络。"));
         m_wifiApLabel->setStyleSheet(QStringLiteral("color:#16a34a;background:#ecfdf5;border-radius:4px;padding:6px 10px;"));
@@ -130,20 +135,21 @@ void MainWindow::onAddWifiClicked() {
     m_client->addWifiConfig(ssid, m_wifiPassEdit->text());
 }
 
-// 清空全部网络配置 → 板端进入配网模式（连接将断开）
-void MainWindow::onClearWifiClicked() {
+// 删除单个网络配置 → 发给板子；板端删除后回读最新配置
+void MainWindow::onRemoveWifiClicked(const QString& ssid) {
     if (!m_client->isConnected()) {
-        onLog(QStringLiteral("[配网] 未连接，无法清除网络配置"));
+        onLog(QStringLiteral("[配网] 未连接，无法删除网络"));
         return;
     }
-    if (QMessageBox::question(this, QStringLiteral("清空全部网络配置"),
-                              QStringLiteral("确定清空板端保存的全部网络配置？\n"
-                                             "清空后板端将进入配网热点模式，当前连接会断开。"),
+    if (QMessageBox::question(this, QStringLiteral("删除网络配置"),
+                              QStringLiteral("确定删除网络“%1”？\n"
+                                             "若这是当前连接的网络，板端会断开并尝试连接剩余网络；\n"
+                                             "若已无剩余网络，板端将进入配网热点模式。").arg(ssid),
                               QMessageBox::Yes | QMessageBox::No,
                               QMessageBox::No) != QMessageBox::Yes) {
         return;
     }
-    m_wifiStatus->setText(QStringLiteral("已发送，板端清空后将进入配网模式..."));
+    m_wifiStatus->setText(QStringLiteral("已发送，等待板端删除并回执..."));
     m_wifiStatus->setStyleSheet(QString());
-    m_client->clearWifiConfig();
+    m_client->removeWifiConfig(ssid);
 }

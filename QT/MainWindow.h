@@ -23,6 +23,11 @@ class QVBoxLayout;
 class QResizeEvent;
 class QTableWidget;
 class QTimer;
+class QSystemTrayIcon;
+class QMenu;
+class QAction;
+class QEvent;
+class QCloseEvent;
 class ChatPage;
 class MainWindowSensorPage;
 
@@ -35,8 +40,13 @@ public:
     // 全局右上角 toast 弹窗（error=true 红色，否则绿色）
     void showToast(const QString& text, bool error = false);
 
+    // 开机自启动（--tray）：直接托盘运行，不显示主窗口
+    void startInTray();
+
 protected:
     void resizeEvent(QResizeEvent* e) override;   // toast 跟随窗口尺寸
+    void changeEvent(QEvent* e) override;         // 最小化 → 收进系统托盘
+    void closeEvent(QCloseEvent* e) override;     // 关闭 → 收进系统托盘（托盘菜单“退出”才是真正退出）
 
 private slots:
     void onConnectClicked();
@@ -55,7 +65,8 @@ private slots:
     void onAiSaveClicked();
     void onWifiConfigReceived(const QList<WifiConfigItem>& configs, bool apMode);
     void onAddWifiClicked();
-    void onClearWifiClicked();
+    void onRemoveWifiClicked(const QString& ssid);   // 删除单个网络配置（设置页·配网子页每行“删除”按钮）
+    void onAutostartToggled(bool checked);          // 开机自启动开关（创建/删除启动文件夹快捷方式）
     void onProvProbeTimeout();       // 配网自动探测定时器（未连接且处于设备热点网段时）
     void onAnimSelected(int row);
     void onRefreshAnims();
@@ -75,18 +86,23 @@ private:
     QWidget* buildMemoryBox();
     QWidget* buildStorageBox();
     QWidget* buildNetworkBox();
-    QWidget* buildControlPage();     // 第二个页面：灯效 / 显示模式控制
-    QWidget* buildGifPage();         // 第三个页面：表情包管理(上传/预览/删除)
-    QWidget* buildAiPage();          // 第四个页面：AI 基础配置
-    QWidget* buildChatPage();        // 第五个页面：AI 对话(function_calling)
-    QWidget* buildSensorPage();      // 第六个页面：传感器面板(LHM→板子)
-    QWidget* buildWifiPage();        // 第七个页面：配网（板端网络配置管理）
+    QWidget* buildControlPage();     // 设置页·子页：灯效 / 显示模式 / 亮度
+    QWidget* buildGifPage();         // 表情包管理页(上传/预览/删除)
+    QWidget* buildAiPage();          // 设置页·子页：AI 基础配置
+    QWidget* buildChatPage();        // AI 对话页(function_calling)
+    QWidget* buildSensorPage();      // 传感器面板页(LHM→板子)
+    QWidget* buildWifiPage();        // 设置页·子页：配网（板端网络配置管理）
+    QWidget* buildSettingsPage();    // 最后一个页面：设置（内含 显示与亮度/AI 设置/配网 三个子页）
+    void switchToWifiPage();         // 切到“设置 → 配网”子页（板端配网热点模式时自动跳转）
 
     void setConnState(const QString& text, const QString& color);
     void setControlEnabled(bool en);      // 控制页控件随连接状态启用/禁用
     QString toolsDir() const;             // 构建目录下的 tools/ 路径(run.bat 所在)
     void adjustToastGeometry();
     bool onProvisioningNetwork() const;   // 本机是否已连上设备热点网段(192.168.4.x)
+    void initTray();          // 初始化系统托盘（最小化/关闭时收进去）
+    void hideToTray();        // 隐藏到托盘（首次隐藏弹提示）
+    void showMainWindow();    // 从托盘恢复主窗口
 
     // 本地配置（config.json）：启动读取并应用到界面 / 界面变更时保存
     void loadLocalConfig();               // 读取本地配置并应用到控件（无文件则以默认新建）
@@ -105,6 +121,7 @@ private:
     QPushButton*  m_connectBtn = nullptr;
     QLabel*       m_connStateLabel = nullptr;
     QLabel*       m_connDot = nullptr;
+    QCheckBox*    m_autostartCheck = nullptr;  // 开机自启动（托盘运行）
 
     // 基本状态
     QLabel*       m_chipLabel = nullptr;
@@ -168,7 +185,7 @@ private:
     QString m_previewAnim;         // 当前预览的动画名
     bool    m_previewFallback = false;  // 是否已尝试根目录直放帧
 
-    // AI 设置页
+    // 设置页·AI 设置子页
     QComboBox*      m_aiVendor = nullptr;    // 模型商（目前仅 deepseek）
     QLineEdit*      m_aiBaseUrl = nullptr;   // API 地址
     QComboBox*      m_aiModel = nullptr;     // 模型名
@@ -181,21 +198,21 @@ private:
     // AI 对话页
     ChatPage* m_chatPage = nullptr;
 
-    // 传感器面板页（第六个 Tab）
+    // 传感器面板页
     MainWindowSensorPage* m_sensorPage = nullptr;
 
-    // 配网页（第七个 Tab）：板端网络配置管理
+    // 设置页·配网子页：板端网络配置管理
     QTableWidget* m_wifiTable = nullptr;     // SSID / 密码 表格
     QLineEdit*    m_wifiSsidEdit = nullptr;  // 新增网络 SSID
     QLineEdit*    m_wifiPassEdit = nullptr;  // 新增网络密码
     QPushButton*  m_wifiAddBtn = nullptr;    // 新增/更新
-    QPushButton*  m_wifiClearBtn = nullptr;  // 清空全部
     QLabel*       m_wifiStatus = nullptr;    // 配置/配网状态提示
     QLabel*       m_wifiApLabel = nullptr;   // 板端配网模式提示条
 
-    // 配网自动探测：连上设备热点后自动进配网页（见 onProvProbeTimeout）
-    QTabWidget* m_tabs = nullptr;            // 主 Tab 容器（切到配网页用）
-    QWidget*    m_wifiPage = nullptr;        // 配网页实例
+    // 配网自动探测：连上设备热点后自动进“设置→配网”页（见 onProvProbeTimeout）
+    QTabWidget* m_tabs = nullptr;            // 主 Tab 容器（切到“设置→配网”页用）
+    QTabWidget* m_settingsTabs = nullptr;    // “设置”页内子 Tab（显示与亮度 / AI 设置 / 配网）
+    QWidget*    m_wifiPage = nullptr;        // 配网子页实例（在“设置”页内）
     QTimer*     m_provProbeTimer = nullptr;  // 自动探测定时器
     bool        m_autoProvProbe = false;     // 本次连接是否由配网自动探测发起（失败不刷屏）
     bool        m_boardApMode = false;       // 板端上次已知 AP 模式（上升沿自动切页）
@@ -205,4 +222,10 @@ private:
     // 全局右上角 toast 弹窗（挂在主窗口上，可覆盖 tab 栏区域）
     QWidget*     m_toastHost = nullptr;
     QVBoxLayout* m_toastLay = nullptr;
+
+    // 系统托盘（最小化/关闭 → 收进托盘，托盘菜单“退出”才是真正退出）
+    QSystemTrayIcon* m_trayIcon = nullptr;
+    QMenu*           m_trayMenu = nullptr;
+    bool             m_quitRequested = false;  // 托盘“退出”置位：关闭窗口直接退出
+    bool             m_trayHintShown = false;  // 首次收进托盘已提示过
 };

@@ -194,3 +194,27 @@ void wifiConfigClear() {
   }
   wifiConfigSave();
 }
+
+// ---------------------------------------------------------------------------
+// 删除指定 SSID 的网络配置（配网页每行“删除”按钮）；返回 true 表示确实删掉了
+// ---------------------------------------------------------------------------
+bool wifiConfigRemove(const String& ssid) {
+  String s = ssid;
+  s.trim();
+  if (s.length() == 0) return false;
+  for (int i = 0; i < wifiConfigCount; i++) {
+    if (wifiConfigs[i].ssid == s) {
+      // 数组前移（保持剩余配置顺序 = 连接优先级）
+      for (int j = i; j < wifiConfigCount - 1; j++) {
+        wifiConfigs[j].ssid = wifiConfigs[j + 1].ssid;
+        wifiConfigs[j].pass = wifiConfigs[j + 1].pass;
+      }
+      wifiConfigCount--;
+      wifiConfigs[wifiConfigCount].ssid = "";
+      wifiConfigs[wifiConfigCount].pass = "";
+      wifiConfigSave();
+      return true;
+    }
+  }
+  return false;
+}

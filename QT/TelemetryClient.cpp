@@ -131,6 +131,11 @@ void TelemetryClient::clearWifiConfig() {
     sendLine(QStringLiteral("{\"cmd\":\"clear_wifi_config\"}"));
 }
 
+void TelemetryClient::removeWifiConfig(const QString& ssid) {
+    sendLine(QStringLiteral("{\"cmd\":\"remove_wifi_config\",\"ssid\":\"%1\"}")
+                 .arg(jsonEscape(ssid)));
+}
+
 // ---------------------------------------------------------------
 // AI 配置
 // ---------------------------------------------------------------
